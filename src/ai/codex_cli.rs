@@ -532,8 +532,18 @@ struct CodexEvents {
 
 fn parse_codex_events(raw: &str, route: &CodexRoute) -> Result<CodexEvents> {
     let mut parsed = CodexEvents::default();
+    // Every item.completed may carry text, but only the last agent_message
+    // is the answer.  Recording which item types carried text, and how
+    // much, shows what the answer was chosen from on a given run.
+    let mut contributors: Vec<String> = Vec::new();
+    let mut unparsed_lines = 0usize;
     for line in raw.lines() {
-        let Ok(event) = serde_json::from_str::<Value>(line.trim()) else {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(event) = serde_json::from_str::<Value>(trimmed) else {
+            unparsed_lines += 1;
             continue;
         };
         if let Some(message) = error_message(&event)
@@ -543,6 +553,10 @@ fn parse_codex_events(raw: &str, route: &CodexRoute) -> Result<CodexEvents> {
         }
         match event["type"].as_str() {
             Some("item.completed") => {
+                if let Some(text) = event["item"]["text"].as_str() {
+                    let kind = event["item"]["type"].as_str().unwrap_or("untyped");
+                    contributors.push(format!("{kind}:{}", text.len()));
+                }
                 if let Some(text) = agent_message_text(&event) {
                     parsed.final_message = Some(text.to_string());
                 }
@@ -564,6 +578,11 @@ fn parse_codex_events(raw: &str, route: &CodexRoute) -> Result<CodexEvents> {
             _ => {}
         }
     }
+    debug!(
+        unparsed_lines,
+        "codex-cli text items: [{}]",
+        contributors.join(", ")
+    );
     parsed.final_message = parsed.final_message.filter(|text| !text.is_empty());
     Ok(parsed)
 }
