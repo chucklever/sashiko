@@ -31,7 +31,7 @@ use std::{
     sync::Arc,
 };
 use tokio::sync::Semaphore;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 
 /// What a worker is asked to do: only what the settings have no notion of, such
 /// as which patch, which baseline, and where the prompts are.
@@ -590,6 +590,7 @@ async fn review_single_patch(
     timeout_seconds: u64,
     local_exec_budget: &Arc<std::sync::atomic::AtomicUsize>,
     run_provider: Option<&Arc<dyn crate::ai::AiProvider>>,
+    may_move_checkout: bool,
     progress: Option<&ProgressCallback<'_>>,
 ) -> Result<Value> {
     // The AI section and the stage list as this process resolved them, command
@@ -605,6 +606,23 @@ async fn review_single_patch(
                 as Arc<dyn crate::ai::backoff_provider::RetryBudget>
         });
     let max_attempts = worker_max_attempts(ai);
+
+    // The checkout sits at the whole applied series in the apply path and at
+    // the baseline in the review-commit path, so it has to be moved before
+    // `set_workspace` may offer it.  It holds that revision for the retries
+    // below, which is why this runs once rather than per attempt.
+    let mut workspace_ready = false;
+    if may_move_checkout && let Some(sha) = patch_shas.get(&p.index) {
+        match worktree.reset_hard(sha).await {
+            Ok(()) => workspace_ready = true,
+            Err(e) => warn!(
+                "Failed to put the worktree on {} for patch {}: {}; \
+                 CLI providers run without a workspace",
+                sha, p.index, e
+            ),
+        }
+    }
+
     let mut last_error = None;
     for attempt in 1..=max_attempts {
         emit(
@@ -679,6 +697,10 @@ async fn review_single_patch(
         if let Some(sha) = patch_shas.get(&p.index) {
             debug!("Setting virtual HEAD to {} for patch {}", sha, p.index);
             tools.set_virtual_head(sha.clone());
+
+            if workspace_ready {
+                tools.set_workspace();
+            }
         }
 
         let prompts = PromptRegistry::new(options.prompts.clone());
@@ -1608,6 +1630,11 @@ async fn run_worker_in_worktree(
         }
     }
 
+    // Moving the checkout is safe only on a tree this process created -- never
+    // the user's own, nor one shared with sibling review processes -- and only
+    // when no concurrent review here shares it.
+    let may_move_checkout = worktree.owned && (concurrency <= 1 || patches_to_review.len() == 1);
+
     // Execute patch reviews concurrently with a limit
     let review_futures: Vec<_> = patches_to_review
         .iter()
@@ -1640,6 +1667,7 @@ async fn run_worker_in_worktree(
                     timeout_seconds,
                     local_exec_budget,
                     run_provider,
+                    may_move_checkout,
                     progress,
                 )
                 .await;
@@ -2410,6 +2438,7 @@ mod tests {
             context_tag: None,
             reasoning_effort: None,
             conversation_id: None,
+            workspace: None,
         }
     }
 

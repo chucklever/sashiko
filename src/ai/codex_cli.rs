@@ -277,7 +277,10 @@ impl AiProvider for CodexCliProvider {
             if index > 0 {
                 warn_if_large_retry(&active_prompt, route);
             }
-            match self.run_route(&active_prompt, route).await {
+            match self
+                .run_route(&active_prompt, route, request.workspace.as_deref())
+                .await
+            {
                 Ok(mut response) => {
                     usage_by_model.push((
                         route.model.clone(),
@@ -401,7 +404,12 @@ impl AiProvider for CodexCliProvider {
 }
 
 impl CodexCliProvider {
-    async fn run_route(&self, prompt: &str, route: &CodexRoute) -> Result<AiResponse> {
+    async fn run_route(
+        &self,
+        prompt: &str,
+        route: &CodexRoute,
+        workspace: Option<&std::path::Path>,
+    ) -> Result<AiResponse> {
         debug!(
             "codex-cli: model={} effort={:?} cyber={}",
             route.model,
@@ -421,6 +429,13 @@ impl CodexCliProvider {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+
+        // `--sandbox read-only` roots codex's file access at the working
+        // directory, so a request carrying a worktree has to run there.
+        if let Some(workspace) = workspace {
+            debug!("codex-cli workspace: {}", workspace.display());
+            command.current_dir(workspace);
+        }
 
         let child = spawn_cli(&mut command)
             .map_err(|e| anyhow::anyhow!("Failed to spawn codex CLI: {}. Is it installed?", e))?;
