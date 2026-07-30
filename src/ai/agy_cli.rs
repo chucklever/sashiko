@@ -715,6 +715,7 @@ mod tests {
             context_tag: None,
             reasoning_effort: Some(ReasoningEffort::High),
             conversation_id: None,
+            workspace: None,
         };
 
         let resp = provider
@@ -774,6 +775,7 @@ mod tests {
             context_tag: None,
             reasoning_effort: None,
             conversation_id: None,
+            workspace: None,
         };
 
         assert!(
@@ -828,6 +830,7 @@ mod tests {
             context_tag: None,
             reasoning_effort: None,
             conversation_id: None,
+            workspace: None,
         };
 
         let err = provider
@@ -894,6 +897,7 @@ mod tests {
             context_tag: None,
             reasoning_effort: None,
             conversation_id: None,
+            workspace: None,
         };
 
         let resp = provider
