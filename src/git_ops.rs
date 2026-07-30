@@ -70,6 +70,10 @@ pub struct GitWorktree {
     pub path: PathBuf,
     pub repo_path: PathBuf,
     pub is_managed: bool,
+    /// True when this process created the tree and may reset it.
+    /// is_managed only says removal needs `git worktree remove`, and
+    /// is still false on an owned tree that is not yet registered.
+    pub owned: bool,
 }
 
 impl GitWorktree {
@@ -80,6 +84,7 @@ impl GitWorktree {
             path,
             repo_path,
             is_managed: false,
+            owned: false,
         }
     }
 
@@ -115,6 +120,7 @@ impl GitWorktree {
             path: path.clone(),
             repo_path: repo_path.to_path_buf(),
             is_managed: false,
+            owned: true,
         };
 
         debug!("Creating worktree at {:?}", path);

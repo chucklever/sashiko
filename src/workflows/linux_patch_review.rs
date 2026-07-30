@@ -7768,6 +7768,7 @@ diff --git a/mm/foo.c b/mm/foo.c\n\
             context_tag: None,
             reasoning_effort: Some(crate::ai::ReasoningEffort::High),
             conversation_id: None,
+            workspace: None,
         };
 
         let goal_req = mk_req(

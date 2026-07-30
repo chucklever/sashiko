@@ -6587,6 +6587,7 @@ echo '{"patchset_id": 1, "patches": [{"index": 1, "status": "applied"}]}'
                                 context_tag: None,
                                 reasoning_effort: None,
                                 conversation_id: None,
+                                workspace: None,
                             })
                             .await?;
 
@@ -6660,6 +6661,7 @@ echo '{"patchset_id": 1, "patches": [{"index": 1, "status": "applied"}]}'
             context_tag: None,
             reasoning_effort: None,
             conversation_id: None,
+            workspace: None,
         };
         let line = serde_json::to_string(&crate::ai::forget_envelope(&request))?;
         let mock_script = format!(
