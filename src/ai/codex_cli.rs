@@ -396,6 +396,10 @@ impl AiProvider for CodexCliProvider {
         true
     }
 
+    fn llm_permits(&self) -> u32 {
+        crate::ai::LOCAL_PERMITS_PER_CALL
+    }
+
     fn response_model(&self, request: &AiRequest) -> String {
         let index = self.last_response_route(request.conversation_id);
         lock_unpoisoned(&self.routes)[index].model.clone()
