@@ -1440,9 +1440,20 @@ impl Reviewer {
             let mut handles = Vec::new();
             let baseline_ref_str = review_baseline;
 
+            // One checkout serves every review unless the provider reads the
+            // tree, in which case each review needs one of its own to move to
+            // the patch it is reviewing.  A review handed no worktree creates
+            // and owns one.
+            let shared_worktree = (!ctx.provider.uses_workspace()).then(|| worktree.path.clone());
+            if shared_worktree.is_none() {
+                info!(
+                    "Provider {} reads the worktree, so each review gets its own checkout",
+                    ctx.settings.ai.provider
+                );
+            }
+
             // Try concurrent processing using extra available permits in the semaphore
             if total_valid > 1 {
-                let worktree_path = worktree.path.clone();
                 while let Ok(permit) = ctx.semaphore.clone().try_acquire_owned() {
                     let queue = valid_jobs_queue.clone();
                     let aborted_clone = aborted.clone();
@@ -1452,7 +1463,7 @@ impl Reviewer {
                     let baseline_ref_clone = baseline_ref_str.to_string();
                     let baseline_id_clone = baseline_id;
                     let embargo_until_clone = patchset.embargo_until;
-                    let worktree_path_clone = worktree_path.clone();
+                    let worktree_path_clone = shared_worktree.clone();
 
                     let handle = tokio::spawn(async move {
                         let failures = Self::drain_review_queue(
@@ -1464,7 +1475,7 @@ impl Reviewer {
                             Some(baseline_id_clone),
                             &input_payload_clone,
                             prompts_hash_clone.as_deref(),
-                            &worktree_path_clone, // Reuse the single worktree!
+                            worktree_path_clone.as_deref(),
                             embargo_until_clone,
                         )
                         .await;
@@ -1484,7 +1495,7 @@ impl Reviewer {
                 }
             }
 
-            // Main worker loop uses the existing worktree
+            // Main worker loop shares the queue with the spawned workers
             for (idx_opt, msg) in Self::drain_review_queue(
                 &ctx,
                 &valid_jobs_queue,
@@ -1494,7 +1505,7 @@ impl Reviewer {
                 Some(baseline_id),
                 &input_payload,
                 prompts_hash,
-                &worktree.path,
+                shared_worktree.as_deref(),
                 patchset.embargo_until,
             )
             .await
@@ -2799,7 +2810,7 @@ impl Reviewer {
         baseline_id: Option<i64>,
         input_payload: &Value,
         prompts_hash: Option<&str>,
-        worktree_path: &Path,
+        worktree_path: Option<&Path>,
         embargo_until: Option<i64>,
     ) -> Vec<(Option<i64>, String)> {
         let mut failures = Vec::new();
@@ -2843,7 +2854,7 @@ impl Reviewer {
                 input_payload,
                 job.commit_sha,
                 prompts_hash,
-                Some(worktree_path),
+                worktree_path,
                 &job.diff,
                 embargo_until,
             )
@@ -4449,6 +4460,9 @@ async fn run_review_tool_with_cmd_and_overrides(
             _ => "stdio-gemini",
         },
     ]);
+    if !provider.uses_workspace() {
+        cmd.arg("--provider-ignores-workspace");
+    }
 
     cmd.env_clear();
 
@@ -6510,6 +6524,44 @@ mod tests {
             Arc::new(Semaphore::new(56)),
         )
         .await
+    }
+
+    struct WorkspaceProvider(bool);
+    #[async_trait]
+    impl AiProvider for WorkspaceProvider {
+        async fn generate_content(&self, _request: AiRequest) -> Result<AiResponse> {
+            anyhow::bail!("not called")
+        }
+        fn get_capabilities(&self) -> ProviderCapabilities {
+            ProviderCapabilities {
+                model_name: "mock".to_string(),
+                context_window_size: 1000,
+            }
+        }
+        fn uses_workspace(&self) -> bool {
+            self.0
+        }
+    }
+
+    #[tokio::test]
+    async fn test_worker_learns_whether_the_provider_reads_the_tree() -> Result<()> {
+        for reads in [true, false] {
+            let dir = tempdir()?;
+            let args_path = dir.path().join("args");
+            let script = format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n",
+                args_path.display()
+            );
+            // The script exits without answering, so the review itself fails.
+            let _ = run_single_ai_request_mock(&script, Arc::new(WorkspaceProvider(reads))).await;
+            let args = std::fs::read_to_string(&args_path)?;
+            assert_eq!(
+                args.lines().any(|a| a == "--provider-ignores-workspace"),
+                !reads,
+                "argv: {args}"
+            );
+        }
+        Ok(())
     }
 
     #[tokio::test]

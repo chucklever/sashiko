@@ -800,6 +800,14 @@ pub trait AiProvider: Send + Sync {
         None
     }
 
+    /// True when the provider runs a subprocess that reads the tree at
+    /// `AiRequest::workspace`.  A caller that shares one checkout among
+    /// concurrent reviews has to give each its own before setting the field,
+    /// so the answer decides how many worktrees a review run needs.
+    fn uses_workspace(&self) -> bool {
+        false
+    }
+
     /// Describes the configuration that shapes a response but travels outside
     /// the request: the model, and any provider knob such as a reasoning
     /// effort level. The response cache mixes this into its key, so changing
@@ -1056,7 +1064,9 @@ pub fn create_provider_from_ai(ai: &AiSettings) -> Result<Arc<dyn AiProvider>> {
                 ai.gemini.as_ref(),
             )))
         }
-        "stdio-gemini" => Ok(Arc::new(gemini::StdioGeminiClient::new())),
+        "stdio-gemini" => Ok(Arc::new(gemini::StdioGeminiClient::new(
+            !ai.stdio_ignores_workspace,
+        ))),
         "claude" => {
             let model = ai.model.clone();
             let enable_caching = ai.claude.as_ref().map(|c| c.prompt_caching).unwrap_or(true); // Default to enabled
@@ -1083,7 +1093,9 @@ pub fn create_provider_from_ai(ai: &AiSettings) -> Result<Arc<dyn AiProvider>> {
                 .with_stream(claude.is_some_and(|c| c.stream)),
             ))
         }
-        "stdio-claude" => Ok(Arc::new(claude::StdioClaudeClient::new())),
+        "stdio-claude" => Ok(Arc::new(claude::StdioClaudeClient::new(
+            !ai.stdio_ignores_workspace,
+        ))),
         #[cfg(feature = "bedrock")]
         "bedrock" => {
             let model = ai.model.clone();
@@ -2278,6 +2290,14 @@ mod tests {
         settings.ai.provider = "stdio-gemini".to_string();
         let provider = create_provider(&settings)?;
         assert_eq!(provider.get_capabilities().model_name, "stdio-gemini");
+        assert!(provider.uses_workspace());
+
+        settings.ai.stdio_ignores_workspace = true;
+        assert!(!create_provider(&settings)?.uses_workspace());
+        settings.ai.provider = "stdio-claude".to_string();
+        assert!(!create_provider(&settings)?.uses_workspace());
+        settings.ai.stdio_ignores_workspace = false;
+        assert!(create_provider(&settings)?.uses_workspace());
 
         settings.ai.provider = "openai".to_string();
         settings.ai.model = "gpt-4o".to_string();

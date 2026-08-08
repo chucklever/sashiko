@@ -1022,17 +1022,15 @@ impl GenAiClient for GeminiClient {
 
 // The registry and writer are process-wide, so holding them in fields would
 // only cache what the accessors already return.
-pub struct StdioGeminiClient;
-
-impl StdioGeminiClient {
-    pub fn new() -> Self {
-        Self
-    }
+pub struct StdioGeminiClient {
+    reads_workspace: bool,
 }
 
-impl Default for StdioGeminiClient {
-    fn default() -> Self {
-        Self::new()
+impl StdioGeminiClient {
+    /// `reads_workspace` is what the daemon's own provider reported.  The
+    /// provider on the far side of the pipe is out of sight here.
+    pub fn new(reads_workspace: bool) -> Self {
+        Self { reads_workspace }
     }
 }
 
@@ -1077,6 +1075,10 @@ impl AiProvider for StdioGeminiClient {
 
     async fn forget(&self, request: &AiRequest) {
         crate::ai::ipc_forget(request).await
+    }
+
+    fn uses_workspace(&self) -> bool {
+        self.reads_workspace
     }
 }
 
