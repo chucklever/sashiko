@@ -136,6 +136,10 @@ impl AiProvider for LoggingProvider {
         self.inner.response_provenance(request)
     }
 
+    fn uses_workspace(&self) -> bool {
+        self.inner.uses_workspace()
+    }
+
     fn cache_stats(&self) -> Option<CacheStats> {
         self.inner.cache_stats()
     }

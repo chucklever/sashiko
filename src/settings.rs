@@ -878,6 +878,11 @@ pub struct AiSettings {
     /// Replay the answers a local review recorded, as `response_cache` does.
     #[serde(skip, default)]
     pub resume: bool,
+    /// Set in a daemon's worker when the daemon's provider never reads the
+    /// tree.  A `stdio-*` provider cannot see that provider, so without this
+    /// it assumes one that does.
+    #[serde(skip, default)]
+    pub stdio_ignores_workspace: bool,
     #[serde(default = "default_response_cache_ttl_days")]
     pub response_cache_ttl_days: u64,
     /// Maximum outgoing AI review requests per second across the review pipeline (e.g. `1.0`, or
@@ -1711,6 +1716,7 @@ pub struct Overrides {
     pub cheap: bool,
     pub design: bool,
     pub allow_local_exec: bool,
+    pub provider_ignores_workspace: bool,
     pub ai_provider: Option<String>,
     pub ai_model: Option<String>,
     pub effort: Option<EffortMode>,
@@ -1743,6 +1749,7 @@ impl Settings {
         self.review.cheap |= overrides.cheap;
         self.review.design |= overrides.design;
         self.review.local_exec |= overrides.allow_local_exec;
+        self.ai.stdio_ignores_workspace |= overrides.provider_ignores_workspace;
         let is_stdio_worker = overrides.ai_provider.as_deref().is_some_and(|p| {
             p.eq_ignore_ascii_case("stdio-gemini") || p.eq_ignore_ascii_case("stdio-claude")
         });
@@ -2537,6 +2544,7 @@ mod tests {
         assert!(!settings.review.cheap);
         assert!(!settings.review.design);
         assert!(!settings.review.local_exec);
+        assert!(!settings.ai.stdio_ignores_workspace);
 
         let changed = settings.apply_overrides(Overrides {
             repository_path: Some("from_flag".to_string()),
@@ -2550,6 +2558,7 @@ mod tests {
             cheap: true,
             design: true,
             allow_local_exec: true,
+            provider_ignores_workspace: true,
             read_only: true,
             port: Some(9090),
         });
@@ -2568,6 +2577,7 @@ mod tests {
         assert_eq!(settings.review.worktree_dir.as_deref(), Some("from_flag"));
         assert!(settings.ai.no_ai);
         assert!(settings.ai.resume);
+        assert!(settings.ai.stdio_ignores_workspace);
         assert_eq!(settings.ai.provider, "stdio-claude");
         assert_eq!(settings.ai.model, "from_flag");
         assert_eq!(settings.review.effort, Some(EffortMode::Dynamic));

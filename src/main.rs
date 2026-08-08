@@ -270,6 +270,10 @@ enum Commands {
         #[arg(long)]
         ai_provider: Option<String>,
 
+        /// The daemon's provider never reads the tree under review
+        #[arg(long)]
+        provider_ignores_workspace: bool,
+
         /// AI model override
         #[arg(short = 'm', long = "model", visible_alias = "ai-model")]
         model: Option<String>,
@@ -589,6 +593,7 @@ fn cli_overrides(cli: &Cli) -> Overrides {
             no_ai,
             cheap,
             ai_provider,
+            provider_ignores_workspace,
             model,
             effort,
             stages,
@@ -598,6 +603,7 @@ fn cli_overrides(cli: &Cli) -> Overrides {
             worktree_dir: worktree_dir.as_deref().map(path_string),
             no_ai: *no_ai,
             cheap: *cheap,
+            provider_ignores_workspace: *provider_ignores_workspace,
             ai_provider: ai_provider.clone(),
             ai_model: model.clone(),
             effort: effort.or(cli.effort),
@@ -7290,6 +7296,14 @@ mod tests {
             }
             _ => panic!("expected worker command"),
         }
+    }
+
+    #[test]
+    fn test_worker_takes_provider_ignores_workspace() {
+        let cli = Cli::parse_from(["sashiko", "worker"]);
+        assert!(!cli_overrides(&cli).provider_ignores_workspace);
+        let cli = Cli::parse_from(["sashiko", "worker", "--provider-ignores-workspace"]);
+        assert!(cli_overrides(&cli).provider_ignores_workspace);
     }
 
     #[cfg(feature = "server")]

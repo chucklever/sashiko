@@ -773,9 +773,10 @@ mod tests {
         );
 
         // Verify handles_warm_turn_gate() across stdio IPC clients and decorators.
-        let stdio_gem: Arc<dyn AiProvider> = Arc::new(crate::ai::gemini::StdioGeminiClient::new());
+        let stdio_gem: Arc<dyn AiProvider> =
+            Arc::new(crate::ai::gemini::StdioGeminiClient::new(true));
         let stdio_claude: Arc<dyn AiProvider> =
-            Arc::new(crate::ai::claude::StdioClaudeClient::new());
+            Arc::new(crate::ai::claude::StdioClaudeClient::new(true));
         assert!(stdio_gem.handles_warm_turn_gate());
         assert!(stdio_claude.handles_warm_turn_gate());
         let logged_stdio: Arc<dyn AiProvider> = Arc::new(LoggingProvider::new(stdio_gem));
