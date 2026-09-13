@@ -606,6 +606,24 @@ pub fn parse_inner_response(
     text: &str,
     usage: Option<AiUsage>,
 ) -> Result<AiResponse> {
+    // The text is tried whole before any fence is looked for: a hunk quoted
+    // inside a string value carries fences of its own.
+    let whole = text.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(whole) {
+        return parse_single_json(&v, whole, usage);
+    }
+
+    // Such a hunk brings raw newlines with it, which strict JSON rejects.
+    // The repair is confined to an object that requests no tools, so a
+    // malformed tool request keeps its normal validation path.
+    let cleaned = crate::utils::clean_json_string(whole);
+    if let Ok(v) = serde_json::from_str::<Value>(&cleaned)
+        && v.is_object()
+        && v.get("tool_calls").is_none()
+    {
+        return parse_single_json(&v, &cleaned, usage);
+    }
+
     // Try extracting JSON (might be in a markdown code block)
     let json_str = extract_json(text);
 
@@ -1274,6 +1292,19 @@ mod tests {
             Some("{\"concerns\":[{\"type\":\"Leak\"}]}")
         );
         assert!(resp.tool_calls.is_none());
+    }
+
+    #[test]
+    fn test_parse_object_with_a_fence_inside_a_string() {
+        // A JSON example quoted in a concern carries its own json-tagged
+        // fence, which extract_json would otherwise take for the answer.
+        let text = "{\"concerns\":[{\"description\":\"see:\n```json\n{\\\"x\\\":1}\n```\nend\"}]}";
+        let resp = parse_inner_response("test-cli", text, None).unwrap();
+        let v: Value = serde_json::from_str(resp.content.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            v["concerns"][0]["description"].as_str(),
+            Some("see:\n```json\n{\"x\":1}\n```\nend")
+        );
     }
 
     #[test]
