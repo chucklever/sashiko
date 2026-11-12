@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use crate::ai::claude_stream::{MessageStream, StreamError};
+use crate::ai::prefix_gate::PrefixGate;
 use crate::ai::sse::{ReadError, StreamEnd, is_event_stream, read_events};
 use crate::ai::{
     AiErrorClass, AiProvider, AiRequest, AiResponse, AiRole, AiUsage, ClassifyAiError,
@@ -23,6 +24,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use std::hash::{Hash, Hasher};
 use std::time::Duration;
 use tracing::debug;
 
@@ -275,6 +277,7 @@ pub struct ClaudeClient {
     /// Ask for an event stream, which keeps bytes flowing while the model
     /// works; see claude_stream.
     stream: bool,
+    prefix_gate: PrefixGate,
 }
 
 impl ClaudeClient {
@@ -311,6 +314,7 @@ impl ClaudeClient {
             effort,
             extra_headers,
             stream: false,
+            prefix_gate: PrefixGate::default(),
         })
     }
 
@@ -733,6 +737,18 @@ pub fn apply_cache_control(request: &mut ClaudeRequest) {
     }
 }
 
+/// Identifies the tools and system prompt, the prefix that separate
+/// conversations share. `None` when the request carries neither.
+fn cached_prefix_hash(request: &ClaudeRequest) -> Option<u64> {
+    if request.tools.is_none() && request.system.is_none() {
+        return None;
+    }
+    let prefix = serde_json::to_string(&(&request.tools, &request.system)).ok()?;
+    let mut hasher = std::hash::DefaultHasher::new();
+    prefix.hash(&mut hasher);
+    Some(hasher.finish())
+}
+
 pub fn translate_ai_response(resp: &ClaudeResponse) -> Result<AiResponse> {
     let mut thought_signature = String::new();
     let mut thought_is_signed = true;
@@ -845,7 +861,14 @@ impl AiProvider for ClaudeClient {
         claude_req.stream = self.stream;
 
         // 3. Make API call
+        let admission = match cached_prefix_hash(&claude_req) {
+            Some(prefix) if self.enable_caching => Some(self.prefix_gate.admit(prefix).await),
+            _ => None,
+        };
         let response = self.post_request(&claude_req).await?;
+        if let Some(admission) = admission {
+            admission.warmed();
+        }
 
         // 4. Translate response back to generic format
         translate_ai_response(&response)
@@ -1116,6 +1139,7 @@ mod tests {
             effort: None,
             extra_headers: std::collections::HashMap::new(),
             stream: false,
+            prefix_gate: PrefixGate::default(),
         }
     }
 
