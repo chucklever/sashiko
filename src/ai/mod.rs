@@ -1510,6 +1510,7 @@ pub mod ollama;
 pub mod openai;
 pub mod openai_common;
 pub mod openai_responses;
+pub mod prefix_gate;
 #[cfg(feature = "server")]
 pub mod proxy;
 pub mod quota;
