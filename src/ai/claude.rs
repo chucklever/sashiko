@@ -561,31 +561,10 @@ pub fn translate_ai_request(
         });
     }
 
-    // Inject strict JSON formatting instruction if requested
-    if let Some(instruction) = request
+    let format_instruction = request
         .response_format
         .as_ref()
-        .and_then(|f| f.format_json_schema_instruction())
-    {
-        if let Some(last_block) = system_blocks.last_mut() {
-            if last_block.block_type == "text" {
-                last_block.text.push_str("\n\n");
-                last_block.text.push_str(&instruction);
-            } else {
-                system_blocks.push(SystemBlock {
-                    block_type: "text".to_string(),
-                    text: instruction,
-                    cache_control: None,
-                });
-            }
-        } else {
-            system_blocks.push(SystemBlock {
-                block_type: "text".to_string(),
-                text: instruction,
-                cache_control: None,
-            });
-        }
-    }
+        .and_then(|f| f.format_json_schema_instruction());
 
     // Translate messages
     for msg in &request.messages {
@@ -702,6 +681,20 @@ pub fn translate_ai_request(
         apply_cache_control(&mut claude_request);
     }
 
+    // The format instruction follows the cache breakpoint in a block of its
+    // own, so a stage that asks for a schema shares the cached system prompt
+    // with the stages that do not.
+    if let Some(text) = format_instruction {
+        claude_request
+            .system
+            .get_or_insert_default()
+            .push(SystemBlock {
+                block_type: "text".to_string(),
+                text,
+                cache_control: None,
+            });
+    }
+
     Ok(claude_request)
 }
 
@@ -737,13 +730,20 @@ pub fn apply_cache_control(request: &mut ClaudeRequest) {
     }
 }
 
-/// Identifies the tools and system prompt, the prefix that separate
-/// conversations share. `None` when the request carries neither.
+/// Identifies the tools and the system prompt up to its cache breakpoint,
+/// the prefix that separate conversations share. `None` when the request
+/// carries neither.
 fn cached_prefix_hash(request: &ClaudeRequest) -> Option<u64> {
-    if request.tools.is_none() && request.system.is_none() {
+    let system = request.system.as_deref().unwrap_or_default();
+    let cached = system
+        .iter()
+        .rposition(|block| block.cache_control.is_some())
+        .map_or(0, |last| last.saturating_add(1));
+    let system = system.get(..cached).unwrap_or_default();
+    if request.tools.is_none() && system.is_empty() {
         return None;
     }
-    let prefix = serde_json::to_string(&(&request.tools, &request.system)).ok()?;
+    let prefix = serde_json::to_string(&(&request.tools, system)).ok()?;
     let mut hasher = std::hash::DefaultHasher::new();
     prefix.hash(&mut hasher);
     Some(hasher.finish())
@@ -2074,6 +2074,33 @@ mod tests {
         assert_eq!(usage.completion_tokens, 50);
         assert_eq!(usage.total_tokens, 850);
         assert_eq!(usage.cached_tokens, Some(500));
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_format_instruction_stays_out_of_the_cached_prefix() -> Result<()> {
+        let mut plain = make_request(vec![AiMessage {
+            role: AiRole::User,
+            content: Some("hi".to_string()),
+            thought: None,
+            thought_signature: None,
+            tool_calls: None,
+            tool_call_id: None,
+        }]);
+        plain.system = Some("shared system prompt".to_string());
+        let mut with_format = plain.clone();
+        with_format.response_format = Some(crate::ai::AiResponseFormat::Json { schema: None });
+
+        let plain = translate_ai_request(&plain, true, 4096, None, None)?;
+        let with_format = translate_ai_request(&with_format, true, 4096, None, None)?;
+
+        let sys = with_format.system.as_deref().unwrap();
+        assert_eq!(sys.len(), 2);
+        assert_eq!(sys[0].text, "shared system prompt");
+        assert!(sys[0].cache_control.is_some());
+        assert!(sys[1].cache_control.is_none());
+        assert_eq!(cached_prefix_hash(&plain), cached_prefix_hash(&with_format));
 
         Ok(())
     }
