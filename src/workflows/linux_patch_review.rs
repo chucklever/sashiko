@@ -312,6 +312,7 @@ Target Commit:
 {diff_var}
 {{{{prefetched_block}}}}{{{{fixes_block}}}}{{{{custom_prompt_block}}}}"#
     ))
+    .shared_prefix_through("\n\nTarget Commit:\n")
     .with_var("target_commit_sha", |s: &LinuxPatchReviewState| s.target_commit_sha.clone())
     .with_var("baseline_sha", |s: &LinuxPatchReviewState| s.baseline_sha.clone())
     .with_var("code_notes", |s: &LinuxPatchReviewState| s.code_notes.clone())

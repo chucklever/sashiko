@@ -716,6 +716,7 @@ mod tests {
             reasoning_effort: Some(ReasoningEffort::High),
             conversation_id: None,
             workspace: None,
+            system_shared_prefix_len: None,
         };
 
         let resp = provider
@@ -776,6 +777,7 @@ mod tests {
             reasoning_effort: None,
             conversation_id: None,
             workspace: None,
+            system_shared_prefix_len: None,
         };
 
         assert!(
@@ -831,6 +833,7 @@ mod tests {
             reasoning_effort: None,
             conversation_id: None,
             workspace: None,
+            system_shared_prefix_len: None,
         };
 
         let err = provider
@@ -898,6 +901,7 @@ mod tests {
             reasoning_effort: None,
             conversation_id: None,
             workspace: None,
+            system_shared_prefix_len: None,
         };
 
         let resp = provider

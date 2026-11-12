@@ -264,6 +264,7 @@ struct StageSession<'a, S, T> {
     state: &'a S,
     tools: Arc<ToolBox>,
     system_prompt: String,
+    system_shared_prefix_len: Option<usize>,
     user_prompt: String,
     log_user_prompt: String,
     context_tag: Option<String>,
@@ -280,6 +281,10 @@ impl<'a, S: Send + Sync + 'static, T: DeserializeOwned + Send + 'static> LlmSess
 
     fn system_prompt(&self) -> String {
         self.system_prompt.clone()
+    }
+
+    fn system_shared_prefix_len(&self) -> Option<usize> {
+        self.system_shared_prefix_len
     }
 
     fn initial_user_prompt(&self) -> String {
@@ -494,6 +499,10 @@ impl<S: Send + Sync + 'static, T: DeserializeOwned + Send + 'static> ExecutableS
         } else {
             String::new()
         };
+        let system_shared_prefix_len = self
+            .system_prompt
+            .as_ref()
+            .and_then(|sys| sys.shared_prefix_len(&system_prompt));
 
         let user_prompt = self
             .user_prompt
@@ -508,6 +517,7 @@ impl<S: Send + Sync + 'static, T: DeserializeOwned + Send + 'static> ExecutableS
                 state,
                 tools: env.tools.clone(),
                 system_prompt,
+                system_shared_prefix_len,
                 user_prompt,
                 log_user_prompt,
                 context_tag: env.context_tag.clone(),

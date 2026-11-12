@@ -18,6 +18,7 @@ use serde_json::json;
 
 fn request(response_format: Option<AiResponseFormat>) -> AiRequest {
     AiRequest {
+        system_shared_prefix_len: None,
         system: None,
         messages: vec![AiMessage {
             role: AiRole::User,

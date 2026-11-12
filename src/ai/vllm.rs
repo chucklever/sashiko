@@ -700,6 +700,7 @@ mod tests {
 
     fn user_request(content: &str) -> AiRequest {
         AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,
@@ -887,6 +888,7 @@ mod tests {
     #[test]
     fn test_translate_request_assistant_tool_call() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::Assistant,

@@ -583,6 +583,7 @@ mod tests {
 
     fn dummy_request() -> AiRequest {
         AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,

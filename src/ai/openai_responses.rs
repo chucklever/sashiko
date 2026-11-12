@@ -886,6 +886,7 @@ mod tests {
 
     fn sample_request() -> AiRequest {
         AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![user_message("hi")],
             tools: None,

@@ -446,6 +446,7 @@ mod tests {
     #[test]
     fn test_translate_ollama_request_with_system() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: Some("You are a helpful assistant.".to_string()),
             messages: vec![AiMessage {
                 role: AiRole::User,
@@ -482,6 +483,7 @@ mod tests {
     #[test]
     fn test_translate_ollama_request_with_tool_calls() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::Assistant,
@@ -623,6 +625,7 @@ mod tests {
     #[test]
     fn test_translate_request_preserves_temperature() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,
@@ -653,6 +656,7 @@ mod tests {
     #[test]
     fn test_translate_request_with_none_temperature() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,

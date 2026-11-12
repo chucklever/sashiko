@@ -554,9 +554,24 @@ pub fn translate_ai_request(
 
     // Extract system prompt from the explicit system field
     if let Some(system_text) = &request.system {
+        let shared_len = request
+            .system_shared_prefix_len
+            .filter(|&len| enable_caching && len < system_text.len())
+            .filter(|&len| system_text.is_char_boundary(len))
+            .unwrap_or(0);
+        let (shared, rest) = system_text.split_at(shared_len);
+        if !shared.is_empty() {
+            system_blocks.push(SystemBlock {
+                block_type: "text".to_string(),
+                text: shared.to_string(),
+                cache_control: Some(CacheControl {
+                    cache_type: "ephemeral".to_string(),
+                }),
+            });
+        }
         system_blocks.push(SystemBlock {
             block_type: "text".to_string(),
-            text: system_text.clone(),
+            text: rest.to_string(),
             cache_control: None, // Will be set later if caching is enabled
         });
     }
@@ -1054,6 +1069,7 @@ mod tests {
     fn make_request(messages: Vec<AiMessage>) -> AiRequest {
         AiRequest {
             system: None,
+            system_shared_prefix_len: None,
             messages,
             tools: None,
             temperature: None,
@@ -2074,6 +2090,36 @@ mod tests {
         assert_eq!(usage.completion_tokens, 50);
         assert_eq!(usage.total_tokens, 850);
         assert_eq!(usage.cached_tokens, Some(500));
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_shared_system_prefix_gets_its_own_breakpoint() -> Result<()> {
+        let mut req = make_request(vec![AiMessage {
+            role: AiRole::User,
+            content: Some("hi".to_string()),
+            thought: None,
+            thought_signature: None,
+            tool_calls: None,
+            tool_call_id: None,
+        }]);
+        req.system = Some("shared|own".to_string());
+        req.system_shared_prefix_len = Some("shared|".len());
+
+        let cached = translate_ai_request(&req, true, 4096, None, None)?;
+        let sys = cached.system.as_deref().unwrap();
+        assert_eq!(sys.len(), 2);
+        assert_eq!(sys[0].text, "shared|");
+        assert_eq!(sys[1].text, "own");
+        assert!(sys.iter().all(|block| block.cache_control.is_some()));
+
+        let uncached = translate_ai_request(&req, false, 4096, None, None)?;
+        assert_eq!(uncached.system.as_deref().unwrap().len(), 1);
+
+        req.system_shared_prefix_len = Some("shared|own".len());
+        let whole = translate_ai_request(&req, true, 4096, None, None)?;
+        assert_eq!(whole.system.as_deref().unwrap().len(), 1);
 
         Ok(())
     }

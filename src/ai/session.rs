@@ -76,6 +76,12 @@ pub trait LlmSession: Send {
     /// The system prompt guiding the LLM.
     fn system_prompt(&self) -> String;
 
+    /// Byte length of the leading part of the system prompt that other
+    /// sessions send unchanged, when the session knows of one.
+    fn system_shared_prefix_len(&self) -> Option<usize> {
+        None
+    }
+
     /// The initial user prompt.
     fn initial_user_prompt(&self) -> String;
 
@@ -338,6 +344,7 @@ impl<'a> SessionRunner<'a> {
 
             let request = AiRequest {
                 system: Some(session.system_prompt()),
+                system_shared_prefix_len: session.system_shared_prefix_len(),
                 messages: history.clone(),
                 tools,
                 temperature: session.temperature(),

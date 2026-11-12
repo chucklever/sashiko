@@ -303,6 +303,7 @@ mod tests {
 
     fn sample_request() -> AiRequest {
         AiRequest {
+            system_shared_prefix_len: None,
             system: Some("You are a kernel reviewer.".to_string()),
             messages: vec![AiMessage {
                 role: AiRole::User,

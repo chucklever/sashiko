@@ -42,6 +42,7 @@ fn request() -> AiRequest {
 
 fn request_with_content(content: String) -> AiRequest {
     AiRequest {
+        system_shared_prefix_len: None,
         system: None,
         messages: vec![AiMessage {
             role: AiRole::User,

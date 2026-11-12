@@ -750,6 +750,7 @@ mod tests {
     fn test_prompt_with_tools_asks_for_the_structured_output_tool() {
         let request = AiRequest {
             system: None,
+            system_shared_prefix_len: None,
             messages: vec![crate::ai::AiMessage {
                 role: crate::ai::AiRole::User,
                 content: Some("hi".to_string()),

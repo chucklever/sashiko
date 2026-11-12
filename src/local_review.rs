@@ -2423,6 +2423,7 @@ mod tests {
 
     fn dummy_request() -> crate::ai::AiRequest {
         crate::ai::AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![crate::ai::AiMessage {
                 role: crate::ai::AiRole::User,

@@ -617,6 +617,7 @@ mod tests {
 
     fn make_request(messages: Vec<AiMessage>) -> AiRequest {
         AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages,
             tools: None,

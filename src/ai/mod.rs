@@ -323,6 +323,11 @@ pub struct AiRequest {
     /// This is extracted separately from messages to allow providers to handle it directly.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system: Option<String>,
+    /// Byte length of the leading part of `system` that other conversations
+    /// send unchanged. A provider with explicit cache breakpoints can place
+    /// one there; the prompt the model reads is the same either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_shared_prefix_len: Option<usize>,
     /// The sequence of messages in the conversation.
     pub messages: Vec<AiMessage>,
     /// Optional list of tools available to the AI.
@@ -1749,6 +1754,7 @@ mod tests {
     fn workspace_survives_the_ipc_round_trip() {
         let request = AiRequest {
             system: None,
+            system_shared_prefix_len: None,
             messages: vec![],
             tools: None,
             temperature: None,
@@ -1837,6 +1843,7 @@ mod tests {
 
         let request = AiRequest {
             system: None,
+            system_shared_prefix_len: None,
             messages: vec![],
             tools: None,
             temperature: None,
@@ -2016,6 +2023,7 @@ mod tests {
     fn test_ai_request_contract() -> Result<()> {
         let request = AiRequest {
             system: None,
+            system_shared_prefix_len: None,
             messages: vec![AiMessage {
                 role: AiRole::User,
                 content: Some("Hello".to_string()),

@@ -1131,6 +1131,7 @@ mod tests {
     #[test]
     fn test_translate_request_system_and_user() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: Some("You are helpful.".to_string()),
             messages: vec![AiMessage {
                 role: AiRole::User,
@@ -1169,6 +1170,7 @@ mod tests {
     #[test]
     fn test_translate_request_system_in_messages() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![
                 AiMessage {
@@ -1214,6 +1216,7 @@ mod tests {
     #[test]
     fn test_translate_request_assistant_tool_call() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::Assistant,
@@ -1258,6 +1261,7 @@ mod tests {
     #[test]
     fn test_translate_request_assistant_reasoning_content() -> Result<()> {
         let make_request = |thought: &str| AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::Assistant,
@@ -1347,6 +1351,7 @@ mod tests {
     #[test]
     fn test_translate_request_tool_response() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::Tool,
@@ -1385,6 +1390,7 @@ mod tests {
     #[test]
     fn test_translate_request_tools_and_schemas() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![],
             tools: Some(vec![AiTool {
@@ -1420,6 +1426,7 @@ mod tests {
 
         let empty_tools_req = translate_ai_request(
             AiRequest {
+                system_shared_prefix_len: None,
                 system: None,
                 messages: vec![],
                 tools: Some(vec![]),
@@ -1442,6 +1449,7 @@ mod tests {
     #[test]
     fn test_translate_request_conversation_chain() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![
                 AiMessage {
@@ -1507,6 +1515,7 @@ mod tests {
             "properties": {"score": {"type": "number"}}
         });
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,
@@ -1547,6 +1556,7 @@ mod tests {
     #[test]
     fn test_translate_request_json_format_no_injection_when_present() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: Some("You are helpful.".to_string()),
             messages: vec![AiMessage {
                 role: AiRole::User,
@@ -1595,6 +1605,7 @@ mod tests {
         let translate = |messages| {
             translate_ai_request(
                 AiRequest {
+                    system_shared_prefix_len: None,
                     system: None,
                     messages,
                     tools: None,
@@ -1627,6 +1638,7 @@ mod tests {
     #[test]
     fn test_json_hint_adds_user_when_request_has_none() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: Some("You are helpful.".to_string()),
             messages: vec![],
             tools: None,
@@ -1843,6 +1855,7 @@ mod tests {
     #[test]
     fn test_max_tokens_field_by_provider_type() -> Result<()> {
         let request = || AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,
@@ -1936,6 +1949,7 @@ mod tests {
 
     fn tool_call_request(content: Option<&str>) -> AiRequest {
         AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![
                 AiMessage {
@@ -2036,6 +2050,7 @@ mod tests {
     #[cfg(feature = "server")]
     fn empty_request() -> AiRequest {
         AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![],
             tools: None,
@@ -2473,6 +2488,7 @@ mod tests {
             None,
         )?;
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![],
             tools: None,
@@ -2533,6 +2549,7 @@ mod tests {
                 None,
             )?;
             let request = AiRequest {
+                system_shared_prefix_len: None,
                 system: None,
                 messages: vec![],
                 tools: None,
@@ -2567,6 +2584,7 @@ mod tests {
 
     fn sample_request() -> AiRequest {
         AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,

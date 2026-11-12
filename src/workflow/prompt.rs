@@ -41,6 +41,7 @@ pub struct PromptTemplate<S> {
     vars: Vec<(String, PromptVarExtractor<S>)>,
     static_inclusions: Vec<InclusionDirective>,
     dynamic_inclusions: Vec<DynamicInclusionResolver<S>>,
+    shared_prefix_end: Option<&'static str>,
 }
 
 /// Placeholder for files resolved from state, which carry no path in the
@@ -93,7 +94,25 @@ impl<S> PromptTemplate<S> {
             vars: Vec::new(),
             static_inclusions: Vec::new(),
             dynamic_inclusions: Vec::new(),
+            shared_prefix_end: None,
         }
+    }
+
+    /// Declares that the rendered prompt, up to and including the first
+    /// occurrence of `marker`, is identical in every template that declares
+    /// the same marker. A provider can cache that part separately.
+    pub fn shared_prefix_through(mut self, marker: &'static str) -> Self {
+        self.shared_prefix_end = Some(marker);
+        self
+    }
+
+    /// Byte length of the shared part of `rendered`, a prompt this template
+    /// produced. `None` when no marker is declared or the prompt lacks it.
+    pub fn shared_prefix_len(&self, rendered: &str) -> Option<usize> {
+        let marker = self.shared_prefix_end?;
+        rendered
+            .find(marker)
+            .map(|at| at.saturating_add(marker.len()))
     }
 
     /// Binds a variable placeholder `{{key}}` to an extractor function from `&S`.
@@ -297,6 +316,19 @@ mod tests {
     struct TestState {
         diff: String,
         extra_guides: Vec<PathBuf>,
+    }
+
+    #[test]
+    fn test_shared_prefix_ends_after_the_first_marker() {
+        let plain = PromptTemplate::<TestState>::new("unused");
+        assert_eq!(plain.shared_prefix_len("guides\nDIFF:\nhunk"), None);
+
+        let marked = plain.shared_prefix_through("\nDIFF:\n");
+        assert_eq!(
+            marked.shared_prefix_len("guides\nDIFF:\nhunk\nDIFF:\n"),
+            Some("guides\nDIFF:\n".len())
+        );
+        assert_eq!(marked.shared_prefix_len("guides only"), None);
     }
 
     #[tokio::test]

@@ -1656,6 +1656,7 @@ mod tests {
             client: RwLock::new(Client::new()),
         };
         let req = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,
@@ -2115,6 +2116,7 @@ mod tests {
     #[test]
     fn test_translate_ai_request_system_and_user() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![
                 AiMessage {
@@ -2170,6 +2172,7 @@ mod tests {
     #[test]
     fn test_translate_ai_request_assistant_tool_call() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::Assistant,
@@ -2231,6 +2234,7 @@ mod tests {
             thought_signature: None,
         };
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::Assistant,
@@ -2338,6 +2342,7 @@ mod tests {
         assert_eq!(tool_calls[0].function_name, "git_diff");
 
         let follow_up = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![
                 AiMessage {
@@ -2395,6 +2400,7 @@ mod tests {
     #[test]
     fn test_translate_ai_request_tool_response() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::Tool,
@@ -2431,6 +2437,7 @@ mod tests {
     fn test_translate_ai_request_plain_text_tool_response_wraps_as_struct() -> Result<()> {
         let plain = "=== README.md (lines 1-2 of 10) ===\n1: # Sashiko\n2: Overview";
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::Tool,
@@ -2469,6 +2476,7 @@ mod tests {
             }
         });
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,
@@ -2504,6 +2512,7 @@ mod tests {
     #[test]
     fn test_translate_ai_request_conversation_chain() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![
                 AiMessage {
@@ -2611,6 +2620,7 @@ mod tests {
     #[test]
     fn test_translate_ai_request_merges_consecutive_tool_responses() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![
                 AiMessage {
@@ -2649,6 +2659,7 @@ mod tests {
     #[test]
     fn test_translate_ai_request_merges_user_text_and_tool_response() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![
                 AiMessage {
@@ -2692,6 +2703,7 @@ mod tests {
     #[test]
     fn test_translate_ai_request_drops_empty_assistant_turn() -> Result<()> {
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![
                 AiMessage {
@@ -2783,6 +2795,7 @@ mod tests {
     #[test]
     fn test_translate_ai_request_reasoning_effort_and_fallback() -> Result<()> {
         let base_req = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,
@@ -2845,6 +2858,7 @@ mod tests {
     #[test]
     fn test_translate_ai_request_max_output_tokens_serialization() -> Result<()> {
         let req = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,
@@ -2976,6 +2990,7 @@ mod tests {
         );
 
         let retry_req = translate_ai_request(AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![
                 AiMessage {
@@ -3035,6 +3050,7 @@ mod tests {
         // its own signature, the message-level thought_signature attaches to the
         // Part::Text rather than being dropped.
         let both_signed_req = translate_ai_request(AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::Assistant,
@@ -3204,6 +3220,7 @@ mod tests {
 
         let client = local_client(&format!("http://{addr}"));
         let req = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,
@@ -3461,6 +3478,7 @@ mod tests {
         let client = local_client(&format!("http://{addr}"));
         let initial_identity = client.cache_identity();
         let make_req = || AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,

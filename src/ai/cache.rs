@@ -1155,6 +1155,7 @@ mod workspace_tests {
 
     fn request(workspace: Option<&str>) -> AiRequest {
         AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,

@@ -549,6 +549,7 @@ mod tests {
     fn hello_request() -> VertexClaudeRequest {
         claude_request_body(
             &AiRequest {
+                system_shared_prefix_len: None,
                 system: None,
                 messages: vec![AiMessage {
                     role: AiRole::User,
@@ -858,6 +859,7 @@ mod tests {
         use crate::ai::{AiMessage, AiRole};
 
         let ai_req = AiRequest {
+            system_shared_prefix_len: None,
             system: Some("You are helpful.".to_string()),
             messages: vec![AiMessage {
                 role: AiRole::User,
@@ -894,6 +896,7 @@ mod tests {
         use crate::ai::{AiMessage, AiRole};
 
         let ai_req = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![AiMessage {
                 role: AiRole::User,

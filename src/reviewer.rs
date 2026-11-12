@@ -6496,6 +6496,7 @@ echo '{"patchset_id": 1, "patches": [{"index": 1, "status": "applied"}]}'
 
                         let resp = provider
                             .generate_content(AiRequest {
+                                system_shared_prefix_len: None,
                                 system: None,
                                 messages: vec![],
                                 tools: None,
@@ -6563,6 +6564,7 @@ echo '{"patchset_id": 1, "patches": [{"index": 1, "status": "applied"}]}'
         // link, so a forget from the worker's session runner must cross it.
         // The line is built by the same function the worker uses.
         let request = AiRequest {
+            system_shared_prefix_len: None,
             system: None,
             messages: vec![crate::ai::AiMessage {
                 role: crate::ai::AiRole::User,
