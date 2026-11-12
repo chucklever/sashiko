@@ -163,7 +163,7 @@ Settings specific to the Claude API provider (`provider = "claude"`).
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `prompt_caching` | bool | `true` | Enable Anthropic prompt caching (5-minute TTL). |
+| `prompt_caching` | bool | `true` | Enable Anthropic prompt caching (5-minute TTL). Requests sent together with the same tools and system prompt wait, up to 60 seconds, for the first of them to return, so the rest read the cache entry it wrote. |
 | `max_tokens` | integer | `32768` | Max output tokens per response, thinking included. |
 | `base_url` | string | -- | Full Messages endpoint URL, e.g. `https://proxy.example.com/v1/messages`, for proxies like Portkey. Defaults to `$ANTHROPIC_BASE_URL/v1/messages`, or the Anthropic API. |
 | `client_cert` | path | -- | PEM file holding a certificate and its private key, presented as the TLS client identity to endpoints that authenticate callers with mutual TLS. |
