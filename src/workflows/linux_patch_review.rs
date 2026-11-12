@@ -2385,6 +2385,8 @@ CRITICAL BIAS RULE: Always err on the side of running more stages. If you are no
 - Default to "high" for active technical stages (implementation, execution-flow, resources, locking, security, performance, hardware) whenever the patch modifies executable C, Rust, Kbuild/Makefile, or device-tree logic. Small diffs (< 50 lines) that refactor helpers, error paths, or state transitions require "high" effort to trace callers and callees.
 - Use "medium" only for routine checks on straightforward, purely mechanical aspects (such as "goal" on a localized bug fix, or all stages on a trivial comment/documentation/spelling patch).
 
+Decide from the patch alone. Do NOT call any tools.
+
 You MUST respond with ONLY a JSON object, no other text. Example:
 ```json
 {
@@ -2428,6 +2430,8 @@ You MUST respond with ONLY a JSON object, no other text. Example:
 
 CRITICAL: Always err on the side of running more stages. If you are not absolutely sure, include the stage. Include "resources", "locking", and "performance" on any non-trivial C, Rust, or struct/header change, as ordinary bug fixes and cleanups frequently introduce unexpected side effects. If the patch is a trivial typo/comment/doc/ID-table change, you may omit stages. Stages not listed above always run and should not be included in your answer.
 
+Decide from the patch alone. Do NOT call any tools.
+
 You MUST respond with ONLY a JSON object, no other text. Use the names exactly as given above. Example:
 ```json
 {"relevant_stages": ["resources", "locking", "security", "performance", "hardware"]}
@@ -2453,8 +2457,12 @@ You MUST respond with ONLY a JSON object, no other text. Use the names exactly a
         .user_prompt(PromptTemplate::<LinuxPatchReviewState>::new(user_prompt))
         .output_format(output_format)
         .policy(StagePolicy {
-            tools: ToolScope::None,
-            max_turns: 1,
+            // Tools precede the system prompt in a provider's cached prefix,
+            // so declaring them here lets the analysis stages that share this
+            // system prompt read the entry planning writes. The session
+            // withholds tools on a stage's last turn, hence the second turn.
+            tools: ToolScope::All,
+            max_turns: 2,
             temperature,
             reasoning_effort: effort.map(crate::ai::EffortMode::lightweight_stage_effort),
             ..Default::default()
