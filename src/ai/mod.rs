@@ -536,6 +536,10 @@ fn typed_ai_error(error: &anyhow::Error) -> Option<&dyn ClassifyAiError> {
     if let Some(e) = error.downcast_ref::<vllm::VllmError>() {
         return Some(e);
     }
+    #[cfg(feature = "bedrock")]
+    if let Some(e) = error.downcast_ref::<bedrock::BedrockError>() {
+        return Some(e);
+    }
     None
 }
 

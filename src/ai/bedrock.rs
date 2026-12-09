@@ -13,7 +13,8 @@
 // limitations under the License.
 
 use crate::ai::{
-    AiProvider, AiRequest, AiResponse, AiRole, AiUsage, ProviderCapabilities, ToolCall,
+    AiErrorClass, AiProvider, AiRequest, AiResponse, AiRole, AiUsage, ClassifyAiError,
+    DEFAULT_RETRY_AFTER, ProviderCapabilities, ToolCall, classify_status_code,
 };
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -179,18 +180,65 @@ impl BedrockClient {
             .await
     }
 
-    async fn converse_error(&self, e: SdkError<ConverseError>) -> anyhow::Error {
-        let is_throttle = format!("{e:?}").contains("ThrottlingException");
-        if is_throttle {
-            tracing::warn!("Bedrock throttled, waiting 30s before retry...");
-            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    fn converse_error(&self, e: SdkError<ConverseError>) -> anyhow::Error {
+        BedrockError {
+            message: format!(
+                "Bedrock Converse API error (model_id={}): {}",
+                self.model_id,
+                aws_smithy_types::error::display::DisplayErrorContext(&e)
+            ),
+            class: classify_converse_error(&e),
         }
-        anyhow::anyhow!(
-            "Bedrock Converse API error (model_id={}): {}",
-            self.model_id,
-            aws_smithy_types::error::display::DisplayErrorContext(&e)
-        )
+        .into()
     }
+}
+
+/// A failed Converse call, carrying the retry class the session loop acts on.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct BedrockError {
+    message: String,
+    class: AiErrorClass,
+}
+
+impl ClassifyAiError for BedrockError {
+    fn ai_error_class(&self) -> AiErrorClass {
+        self.class
+    }
+}
+
+/// Throttling is a rate limit, and the server-side failures Bedrock models as
+/// exceptions are transient, as are timeouts and connections that fail before
+/// a response arrives. An unmodeled error falls back to its HTTP status;
+/// anything else, such as a ValidationException or a dispatch failure caused
+/// by the client's own configuration, fails the request for good.
+fn classify_converse_error(e: &SdkError<ConverseError>) -> AiErrorClass {
+    let transient = AiErrorClass::Transient {
+        retry_after: DEFAULT_RETRY_AFTER,
+    };
+    match e {
+        SdkError::TimeoutError(_) => return transient,
+        SdkError::DispatchFailure(f) if f.is_io() || f.is_timeout() => return transient,
+        _ => {}
+    }
+    if let Some(service_error) = e.as_service_error() {
+        match service_error {
+            ConverseError::ThrottlingException(_) => {
+                return AiErrorClass::RateLimit {
+                    retry_after: DEFAULT_RETRY_AFTER,
+                };
+            }
+            ConverseError::InternalServerException(_)
+            | ConverseError::ServiceUnavailableException(_)
+            | ConverseError::ModelNotReadyException(_)
+            | ConverseError::ModelTimeoutException(_) => return transient,
+            _ => {}
+        }
+    }
+    e.raw_response()
+        .and_then(|r| reqwest::StatusCode::from_u16(r.status().as_u16()).ok())
+        .and_then(classify_status_code)
+        .unwrap_or(AiErrorClass::Fatal)
 }
 
 /// Bedrock reports a request field the model does not accept as a
@@ -563,10 +611,10 @@ impl AiProvider for BedrockClient {
                 let params = self.converse_params(&request)?;
                 match self.converse(params).await {
                     Ok(r) => r,
-                    Err(e) => return Err(self.converse_error(e).await),
+                    Err(e) => return Err(self.converse_error(e)),
                 }
             }
-            Err(e) => return Err(self.converse_error(e).await),
+            Err(e) => return Err(self.converse_error(e)),
         };
 
         let usage_str = resp
@@ -1148,6 +1196,7 @@ mod tests {
                 "test", "test", None, None, "test",
             ))
             .endpoint_url(url)
+            .retry_config(aws_sdk_bedrockruntime::config::retry::RetryConfig::disabled())
             .build();
         let bedrock = BedrockClient::new(
             "openai.gpt-test".to_string(),
@@ -1271,5 +1320,70 @@ mod tests {
             assert_eq!(bodies.lock().unwrap().len(), 1, "{message}");
             assert!(!bedrock.temperature_unsupported.load(Ordering::Relaxed));
         }
+    }
+
+    #[tokio::test]
+    async fn converse_errors_carry_retry_class() {
+        let cases = [
+            (
+                "503 Service Unavailable",
+                "ServiceUnavailableException",
+                "transient",
+            ),
+            (
+                "500 Internal Server Error",
+                "InternalServerException",
+                "transient",
+            ),
+            ("429 Too Many Requests", "ThrottlingException", "rate_limit"),
+            ("424 Failed Dependency", "ModelErrorException", "fatal"),
+            ("400 Bad Request", "ValidationException", "fatal"),
+            ("502 Bad Gateway", "UnmodeledException", "transient"),
+        ];
+        for (status, error_type, expected) in cases {
+            let response = test_http::complete(
+                status,
+                &format!("x-amzn-ErrorType: {error_type}\r\n"),
+                r#"{"message":"failed"}"#,
+            );
+            let (server, _bodies) = test_http::serve_sequence(vec![response]).await;
+            let bedrock = local_bedrock(&server.url);
+
+            let err = bedrock
+                .generate_content(sampled_request(None))
+                .await
+                .expect_err("service error must propagate");
+            server.finish().await;
+
+            let class = match crate::ai::classify_ai_error(&err) {
+                AiErrorClass::Transient { .. } => "transient",
+                AiErrorClass::RateLimit { .. } => "rate_limit",
+                AiErrorClass::Fatal => "fatal",
+            };
+            assert_eq!(class, expected, "{error_type}: {err:#}");
+        }
+    }
+
+    #[tokio::test]
+    async fn refused_connection_is_transient() -> Result<()> {
+        // A port that was just released refuses the connection.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}", listener.local_addr()?);
+        drop(listener);
+        let bedrock = local_bedrock(&url);
+
+        let err = bedrock
+            .generate_content(sampled_request(None))
+            .await
+            .expect_err("refused connection must fail");
+
+        assert!(
+            matches!(
+                crate::ai::classify_ai_error(&err),
+                AiErrorClass::Transient { .. }
+            ),
+            "{err:#}"
+        );
+        Ok(())
     }
 }
