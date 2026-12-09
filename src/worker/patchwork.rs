@@ -34,12 +34,13 @@ impl PatchworkWorker {
         }
     }
 
-    /// Resolve the patchwork API token for a given api_url by loading
+    /// Resolve the patchwork API token for a given api_url, and the bare
+    /// addresses of the enabled mailing lists that post to it, by loading
     /// the email policy config and matching against subsystem policies.
     /// Tokens are never stored in the database -- they are resolved
     /// from the config file (and SASHIKO_PATCHWORK_TOKEN env var) at
     /// delivery time.
-    async fn resolve_token(&self, api_url: &str) -> Option<String> {
+    async fn resolve_target(&self, api_url: &str) -> (Option<String>, Vec<String>) {
         let config = match EmailPolicyConfig::load_async(&self.email_policy_path).await {
             Ok(config) => config,
             Err(e) => {
@@ -47,25 +48,34 @@ impl PatchworkWorker {
                     "Failed to load email policy from {} for token resolution: {}",
                     self.email_policy_path, e
                 );
-                return None;
+                return (None, Vec::new());
             }
         };
 
+        let mut token = None;
+        let mut lists = Vec::new();
+
         // Check mailing list policies for a matching api_url
-        for sub in config.lists.values() {
+        for (list_email, sub) in &config.lists {
             if sub.patchwork.enabled && sub.patchwork.api_url.as_deref() == Some(api_url) {
-                return sub.patchwork.token.clone();
+                if lists.is_empty() {
+                    token = sub.patchwork.token.clone();
+                }
+                lists.push(crate::email_policy::extract_bare_email(list_email));
             }
+        }
+        if !lists.is_empty() {
+            return (token, lists);
         }
 
         // Fall back to defaults
         if config.defaults.patchwork.enabled
             && config.defaults.patchwork.api_url.as_deref() == Some(api_url)
         {
-            return config.defaults.patchwork.token.clone();
+            return (config.defaults.patchwork.token.clone(), lists);
         }
 
-        None
+        (None, lists)
     }
 
     /// Compute the backoff delay in seconds based on retry count.
@@ -103,12 +113,13 @@ impl PatchworkWorker {
 
                     // Resolve the token from config at delivery time,
                     // not from the database row.
-                    let token = self.resolve_token(&entry.api_url).await;
+                    let (token, lists) = self.resolve_target(&entry.api_url).await;
 
                     match crate::patchwork::post_patchwork_check(
                         &client,
                         &entry.api_url,
                         token.as_deref(),
+                        &lists,
                         &entry.patch_msg_id,
                         &entry.check_state,
                         &entry.description,
