@@ -204,6 +204,8 @@ fn rejects_temperature_parameter(error: &ConverseError) -> bool {
         && [
             "unsupported",
             "not supported",
+            "doesn't support",
+            "does not support",
             "not permitted",
             "not allowed",
         ]
@@ -1201,6 +1203,12 @@ mod tests {
             (
                 validation(
                     "The model returned the following errors: temperature: Extra inputs are not permitted",
+                ),
+                true,
+            ),
+            (
+                validation(
+                    "This model doesn't support the temperature field. Remove temperature and try again.",
                 ),
                 true,
             ),
