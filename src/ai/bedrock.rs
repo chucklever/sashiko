@@ -97,6 +97,9 @@ pub struct BedrockClient {
     /// Learned from a rejected request; some models (e.g. OpenAI reasoning
     /// models) refuse inferenceConfig.temperature.
     temperature_unsupported: AtomicBool,
+    /// Learned from a rejected request; some models (e.g. Kimi) refuse
+    /// cachePoint blocks, so caching is dropped for them.
+    cache_point_unsupported: AtomicBool,
     openai_style: bool,
 }
 
@@ -129,8 +132,13 @@ impl BedrockClient {
             thinking,
             effort,
             temperature_unsupported: AtomicBool::new(false),
+            cache_point_unsupported: AtomicBool::new(false),
             openai_style,
         }
+    }
+
+    fn caching_enabled(&self) -> bool {
+        self.enable_caching && !self.cache_point_unsupported.load(Ordering::Relaxed)
     }
 
     async fn get_client(&self) -> &Client {
@@ -149,14 +157,14 @@ impl BedrockClient {
     fn converse_params(&self, request: &AiRequest) -> Result<ConverseParams> {
         if self.openai_style {
             let mut params =
-                translate_request(request, self.enable_caching, self.max_tokens, None, None)?;
+                translate_request(request, self.caching_enabled(), self.max_tokens, None, None)?;
             params.additional_model_request_fields =
                 build_openai_additional_fields(self.effort.as_deref());
             return Ok(params);
         }
         translate_request(
             request,
-            self.enable_caching,
+            self.caching_enabled(),
             self.max_tokens,
             self.thinking.as_deref(),
             self.effort.as_deref(),
@@ -241,14 +249,23 @@ fn classify_converse_error(e: &SdkError<ConverseError>) -> AiErrorClass {
         .unwrap_or(AiErrorClass::Fatal)
 }
 
-/// Bedrock reports a request field the model does not accept as a
-/// ValidationException; only one that names temperature as unsupported counts.
 fn rejects_temperature_parameter(error: &ConverseError) -> bool {
+    rejects_request_field(error, "temperature")
+}
+
+fn rejects_cache_point(error: &ConverseError) -> bool {
+    rejects_request_field(error, "cachepoint")
+}
+
+/// Bedrock reports a request field the model does not accept as a
+/// ValidationException; only one that names the field (lowercase) as
+/// unsupported counts.
+fn rejects_request_field(error: &ConverseError, field: &str) -> bool {
     let ConverseError::ValidationException(e) = error else {
         return false;
     };
     let message = e.message().unwrap_or_default().to_ascii_lowercase();
-    message.contains("temperature")
+    message.contains(field)
         && [
             "unsupported",
             "not supported",
@@ -587,34 +604,40 @@ impl AiProvider for BedrockClient {
         if self.temperature_unsupported.load(Ordering::Relaxed) {
             request.temperature = None;
         }
-        let params = self.converse_params(&request)?;
-        let sent_temperature = params
-            .inference_config
-            .as_ref()
-            .and_then(|c| c.temperature())
-            .is_some();
+        // Each retry turns off one optional field the model rejected, and a
+        // field is retried only while it is still being sent, so the loop
+        // sends at most three requests.
+        let resp = loop {
+            let params = self.converse_params(&request)?;
+            let sent_temperature = params
+                .inference_config
+                .as_ref()
+                .and_then(|c| c.temperature())
+                .is_some();
+            let sent_cache_point = self.caching_enabled();
 
-        let resp = match self.converse(params).await {
-            Ok(r) => r,
-            Err(e)
-                if sent_temperature
-                    && e.as_service_error()
-                        .is_some_and(rejects_temperature_parameter) =>
-            {
-                self.temperature_unsupported.store(true, Ordering::Relaxed);
-                warn!(
-                    "{}Bedrock model {} rejected temperature; retrying without it",
-                    crate::ai::get_log_prefix(),
-                    self.model_id
-                );
-                request.temperature = None;
-                let params = self.converse_params(&request)?;
-                match self.converse(params).await {
-                    Ok(r) => r,
-                    Err(e) => return Err(self.converse_error(e)),
-                }
-            }
-            Err(e) => return Err(self.converse_error(e)),
+            let e = match self.converse(params).await {
+                Ok(r) => break r,
+                Err(e) => e,
+            };
+            let service_error = e.as_service_error();
+            let dropped =
+                if sent_temperature && service_error.is_some_and(rejects_temperature_parameter) {
+                    self.temperature_unsupported.store(true, Ordering::Relaxed);
+                    request.temperature = None;
+                    "temperature"
+                } else if sent_cache_point && service_error.is_some_and(rejects_cache_point) {
+                    self.cache_point_unsupported.store(true, Ordering::Relaxed);
+                    "cachePoint"
+                } else {
+                    return Err(self.converse_error(e));
+                };
+            warn!(
+                "{}Bedrock model {} rejected {}; retrying without it",
+                crate::ai::get_log_prefix(),
+                self.model_id,
+                dropped
+            );
         };
 
         let usage_str = resp
@@ -1297,6 +1320,41 @@ mod tests {
         assert_eq!(first.content.as_deref(), Some("ok"));
         assert_eq!(second.content.as_deref(), Some("ok"));
         assert_eq!(sent_temperatures(&bodies), vec![Some(0.5), None, None]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cache_point_rejection_drops_caching_and_is_remembered() -> Result<()> {
+        // Kimi on Bedrock rejects temperature first, then cachePoint.
+        let (server, bodies) = test_http::serve_sequence(vec![
+            validation_error(TEMPERATURE_REJECTED),
+            validation_error(
+                "This model doesn't support the cachePoint field. Remove cachePoint and try again.",
+            ),
+            converse_ok(),
+            converse_ok(),
+        ])
+        .await;
+        let mut bedrock = local_bedrock(&server.url);
+        bedrock.enable_caching = true;
+
+        let first = bedrock.generate_content(sampled_request(Some(0.5))).await?;
+        let second = bedrock.generate_content(sampled_request(Some(0.5))).await?;
+        server.finish().await;
+
+        assert_eq!(first.content.as_deref(), Some("ok"));
+        assert_eq!(second.content.as_deref(), Some("ok"));
+        assert_eq!(
+            sent_temperatures(&bodies),
+            vec![Some(0.5), None, None, None]
+        );
+        let sent_cache_points: Vec<bool> = bodies
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|body| body.contains("cachePoint"))
+            .collect();
+        assert_eq!(sent_cache_points, vec![true, true, false, false]);
         Ok(())
     }
 

@@ -302,10 +302,12 @@ cp docs/examples/Settings.claude-bedrock.toml Settings.toml
 - Cross-region inference profiles (e.g. `us.anthropic.claude-*`)
 - Full tool/function calling support
 
-**Non-Claude models:** `prompt_caching` and `thinking` under
-`[ai.bedrock]` are Anthropic-specific on the Converse API; set
-`prompt_caching = false` and leave `thinking` unset. Application inference
-profile ARNs carry no model name and always get the Anthropic fields.
+**Non-Claude models:** `thinking` under `[ai.bedrock]` is
+Anthropic-specific on the Converse API; leave it unset. `prompt_caching`
+adds Converse `cachePoint` blocks. A model that rejects them (Kimi, for
+one) gets the request retried without them, and later requests to that
+model omit them. Application inference profile ARNs carry no model name
+and always get the Anthropic fields.
 
 ### OpenAI models (bedrock-mantle)
 
