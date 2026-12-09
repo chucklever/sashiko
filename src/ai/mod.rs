@@ -1182,14 +1182,17 @@ pub fn create_provider_from_ai(ai: &AiSettings) -> Result<Arc<dyn AiProvider>> {
                     },
                 )?));
             }
-            Ok(Arc::new(bedrock::BedrockClient::new(
-                model,
-                region,
-                enable_caching,
-                max_tokens,
-                thinking,
-                effort,
-            )))
+            Ok(Arc::new(
+                bedrock::BedrockClient::new(
+                    model,
+                    region,
+                    enable_caching,
+                    max_tokens,
+                    thinking,
+                    effort,
+                )
+                .with_api_timeout(Duration::from_secs(ai.api_timeout_secs)),
+            ))
         }
         #[cfg(not(feature = "bedrock"))]
         "bedrock" => bail!("bedrock provider requires the 'bedrock' feature"),

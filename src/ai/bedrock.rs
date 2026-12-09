@@ -101,6 +101,8 @@ pub struct BedrockClient {
     /// cachePoint blocks, so caching is dropped for them.
     cache_point_unsupported: AtomicBool,
     openai_style: bool,
+    /// Bound on each Converse attempt; None leaves the SDK default (no bound).
+    api_timeout: Option<std::time::Duration>,
 }
 
 impl BedrockClient {
@@ -134,7 +136,26 @@ impl BedrockClient {
             temperature_unsupported: AtomicBool::new(false),
             cache_point_unsupported: AtomicBool::new(false),
             openai_style,
+            api_timeout: None,
         }
+    }
+
+    /// Bounds each Converse attempt, matching api_timeout_secs on the other
+    /// providers. The SDK retries a timed-out attempt, and each attempt is
+    /// billed.
+    pub fn with_api_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.api_timeout = Some(timeout);
+        self
+    }
+
+    /// Only the attempt timeout is set; aws-config fills in its defaults for
+    /// the rest, such as the connect timeout.
+    fn timeout_config(&self) -> Option<aws_config::timeout::TimeoutConfig> {
+        self.api_timeout.map(|t| {
+            aws_config::timeout::TimeoutConfig::builder()
+                .operation_attempt_timeout(t)
+                .build()
+        })
     }
 
     fn caching_enabled(&self) -> bool {
@@ -147,6 +168,9 @@ impl BedrockClient {
                 let mut config_loader = aws_config::from_env();
                 if let Some(r) = &self.region {
                     config_loader = config_loader.region(aws_config::Region::new(r.clone()));
+                }
+                if let Some(timeouts) = self.timeout_config() {
+                    config_loader = config_loader.timeout_config(timeouts);
                 }
                 let sdk_config = config_loader.load().await;
                 Client::new(&sdk_config)
@@ -1212,15 +1236,6 @@ mod tests {
     }
 
     fn local_bedrock(url: &str) -> BedrockClient {
-        let config = aws_sdk_bedrockruntime::Config::builder()
-            .behavior_version_latest()
-            .region(aws_sdk_bedrockruntime::config::Region::new("us-east-1"))
-            .credentials_provider(aws_sdk_bedrockruntime::config::Credentials::new(
-                "test", "test", None, None, "test",
-            ))
-            .endpoint_url(url)
-            .retry_config(aws_sdk_bedrockruntime::config::retry::RetryConfig::disabled())
-            .build();
         let bedrock = BedrockClient::new(
             "openai.gpt-test".to_string(),
             Some("us-east-1".to_string()),
@@ -1229,6 +1244,24 @@ mod tests {
             None,
             None,
         );
+        connect_local(url, bedrock)
+    }
+
+    /// Points the client at a local server, applying the same timeout
+    /// configuration get_client() would.
+    fn connect_local(url: &str, bedrock: BedrockClient) -> BedrockClient {
+        let mut builder = aws_sdk_bedrockruntime::Config::builder()
+            .behavior_version_latest()
+            .region(aws_sdk_bedrockruntime::config::Region::new("us-east-1"))
+            .credentials_provider(aws_sdk_bedrockruntime::config::Credentials::new(
+                "test", "test", None, None, "test",
+            ))
+            .endpoint_url(url)
+            .retry_config(aws_sdk_bedrockruntime::config::retry::RetryConfig::disabled());
+        if let Some(timeouts) = bedrock.timeout_config() {
+            builder = builder.timeout_config(timeouts);
+        }
+        let config = builder.build();
         bedrock
             .client
             .set(Client::from_conf(config))
@@ -1420,6 +1453,49 @@ mod tests {
             };
             assert_eq!(class, expected, "{error_type}: {err:#}");
         }
+    }
+
+    #[tokio::test]
+    async fn api_timeout_bounds_a_stalled_attempt() -> Result<()> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        // Accepts connections and never answers them.
+        let stall = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                held.push(stream);
+            }
+        });
+        let bedrock = connect_local(
+            &url,
+            BedrockClient::new(
+                "moonshotai.kimi-test".to_string(),
+                Some("us-east-1".to_string()),
+                false,
+                1024,
+                None,
+                None,
+            )
+            .with_api_timeout(std::time::Duration::from_millis(200)),
+        );
+
+        let err = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            bedrock.generate_content(sampled_request(None)),
+        )
+        .await
+        .expect("api_timeout must end the stalled call")
+        .expect_err("stalled call must fail");
+        stall.abort();
+
+        assert!(
+            matches!(
+                crate::ai::classify_ai_error(&err),
+                AiErrorClass::Transient { .. }
+            ),
+            "{err:#}"
+        );
+        Ok(())
     }
 
     #[tokio::test]
