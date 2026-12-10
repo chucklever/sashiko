@@ -23,8 +23,8 @@ use aws_sdk_bedrockruntime::error::SdkError;
 use aws_sdk_bedrockruntime::operation::converse::{ConverseError, ConverseOutput};
 use aws_sdk_bedrockruntime::types::{
     CachePointBlock, CachePointType, ContentBlock, ConversationRole, InferenceConfiguration,
-    Message, SystemContentBlock, Tool, ToolConfiguration, ToolInputSchema, ToolResultBlock,
-    ToolResultContentBlock, ToolSpecification, ToolUseBlock,
+    Message, StopReason, SystemContentBlock, Tool, ToolConfiguration, ToolInputSchema,
+    ToolResultBlock, ToolResultContentBlock, ToolSpecification, ToolUseBlock,
 };
 use aws_smithy_types::{Document, Number};
 use std::collections::HashMap;
@@ -586,6 +586,22 @@ fn translate_request(
 fn translate_response(
     output: &aws_sdk_bedrockruntime::operation::converse::ConverseOutput,
 ) -> Result<AiResponse> {
+    // A blocked response can still carry partial text or a canned message,
+    // neither of which is the model's finished output.
+    if matches!(
+        output.stop_reason,
+        StopReason::ContentFiltered | StopReason::GuardrailIntervened
+    ) {
+        return Err(BedrockError {
+            message: format!(
+                "Bedrock blocked the response (stop reason {})",
+                output.stop_reason.as_str()
+            ),
+            class: AiErrorClass::Fatal,
+        }
+        .into());
+    }
+
     let mut text_parts = Vec::new();
     let mut tool_calls = Vec::new();
 
@@ -1338,6 +1354,24 @@ mod tests {
         }]);
         req.temperature = temperature;
         req
+    }
+
+    #[tokio::test]
+    async fn blocked_response_is_fatal() -> Result<()> {
+        for reason in ["content_filtered", "guardrail_intervened"] {
+            let body = CONVERSE_OK.replace("end_turn", reason);
+            let (server, _bodies) =
+                test_http::serve_sequence(vec![test_http::complete("200 OK", "", &body)]).await;
+
+            let err = local_bedrock(&server.url)
+                .generate_content(sampled_request(None))
+                .await
+                .expect_err("a blocked response must fail");
+
+            assert!(err.to_string().contains(reason), "{err:#}");
+            assert_eq!(crate::ai::classify_ai_error(&err), AiErrorClass::Fatal);
+        }
+        Ok(())
     }
 
     fn sent_temperatures(bodies: &std::sync::Mutex<Vec<String>>) -> Vec<Option<f64>> {
