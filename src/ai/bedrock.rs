@@ -13,8 +13,8 @@
 // limitations under the License.
 
 use crate::ai::{
-    AiErrorClass, AiProvider, AiRequest, AiResponse, AiRole, AiUsage, ClassifyAiError,
-    DEFAULT_RETRY_AFTER, ProviderCapabilities, ToolCall, classify_status_code,
+    AiErrorClass, AiMessage, AiProvider, AiRequest, AiResponse, AiRole, AiTool, AiUsage,
+    ClassifyAiError, DEFAULT_RETRY_AFTER, ProviderCapabilities, ToolCall, classify_status_code,
 };
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -27,7 +27,7 @@ use aws_sdk_bedrockruntime::types::{
     ToolResultBlock, ToolResultContentBlock, ToolSpecification, ToolUseBlock,
 };
 use aws_smithy_types::{Document, Number};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tracing::{debug, warn};
 
@@ -371,6 +371,28 @@ fn build_additional_fields(thinking: Option<&str>, effort: Option<&str>) -> Opti
     }
 }
 
+/// Converse rejects a request whose history holds tool calls but whose
+/// toolConfig is absent, which is what a session sends on its final turn.
+/// Declares each tool the history names; None when it names none.
+fn placeholder_tools(messages: &[AiMessage]) -> Option<Vec<AiTool>> {
+    let names: BTreeSet<&str> = messages
+        .iter()
+        .filter_map(|m| m.tool_calls.as_ref())
+        .flatten()
+        .map(|call| call.function_name.as_str())
+        .collect();
+    (!names.is_empty()).then(|| {
+        names
+            .into_iter()
+            .map(|name| AiTool {
+                name: name.to_string(),
+                description: "No longer available. Do not call this tool.".to_string(),
+                parameters: serde_json::json!({ "type": "object" }),
+            })
+            .collect()
+    })
+}
+
 /// Translate Sashiko's generic AiRequest into Bedrock Converse API parameters.
 fn translate_request(
     request: &AiRequest,
@@ -528,10 +550,12 @@ fn translate_request(
             .context("Failed to rebuild last message with cachePoint")?;
     }
 
-    let tool_config = request.tools.as_ref().and_then(|tools| {
-        if tools.is_empty() {
-            return None;
-        }
+    let tools = request
+        .tools
+        .clone()
+        .filter(|tools| !tools.is_empty())
+        .or_else(|| placeholder_tools(&request.messages));
+    let tool_config = tools.and_then(|tools| {
         let mut bedrock_tools: Vec<Tool> = tools
             .iter()
             .filter_map(|t| {
@@ -747,7 +771,7 @@ impl AiProvider for BedrockClient {
 mod tests {
     use super::*;
     use crate::ai::test_http;
-    use crate::ai::{AiMessage, AiRequest, AiRole, AiTool, ToolCall};
+    use crate::ai::{AiRequest, AiRole, ToolCall};
     use serde_json::json;
 
     fn make_request(messages: Vec<AiMessage>) -> AiRequest {
@@ -954,6 +978,40 @@ mod tests {
         let params = translate_request(&req, false, 4096, None, None)?;
         assert!(params.tool_config.is_none());
 
+        Ok(())
+    }
+
+    #[test]
+    fn tool_history_without_tools_declares_placeholders() -> Result<()> {
+        let message = |role, tool_calls, tool_call_id: Option<&str>| AiMessage {
+            role,
+            content: Some("text".to_string()),
+            thought: None,
+            thought_signature: None,
+            tool_calls,
+            tool_call_id: tool_call_id.map(str::to_string),
+        };
+        let call = |id: &str| ToolCall {
+            id: id.to_string(),
+            function_name: "read_file".to_string(),
+            arguments: json!({"path": "a.c"}),
+            thought_signature: None,
+        };
+        let req = make_request(vec![
+            message(AiRole::User, None, None),
+            message(AiRole::Assistant, Some(vec![call("c1"), call("c2")]), None),
+            message(AiRole::Tool, None, Some("c1")),
+            message(AiRole::Tool, None, Some("c2")),
+        ]);
+
+        let params = translate_request(&req, false, 4096, None, None)?;
+        let config = params.tool_config.expect("toolConfig");
+        let names: Vec<&str> = config
+            .tools()
+            .iter()
+            .map(|t| t.as_tool_spec().expect("ToolSpec").name())
+            .collect();
+        assert_eq!(names, ["read_file"]);
         Ok(())
     }
 
