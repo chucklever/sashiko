@@ -105,9 +105,8 @@ fn refresh_at(creds: &Credentials, now: SystemTime) -> SystemTime {
         })
 }
 
-pub(crate) async fn generate_token(region: &str) -> Result<BedrockToken> {
-    let sdk_config = aws_config::from_env()
-        .region(aws_config::Region::new(region.to_string()))
+pub(crate) async fn generate_token(region: &str, profile: Option<&str>) -> Result<BedrockToken> {
+    let sdk_config = crate::ai::bedrock::aws_config_loader(Some(region), profile)
         .load()
         .await;
     let provider = sdk_config

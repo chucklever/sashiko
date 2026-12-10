@@ -289,6 +289,9 @@ export AWS_REGION="us-east-1"
 aws configure
 ```
 
+To use a profile other than the default one, set `profile` under
+`[ai.bedrock]`.
+
 **Apply the example config:**
 
 ```bash

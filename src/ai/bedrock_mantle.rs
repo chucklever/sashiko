@@ -20,6 +20,7 @@
 //! assistant message's `thought_signature`, which the session already
 //! replays and which the response cache and review logs already scrub.
 
+use crate::ai::bedrock::aws_config_loader;
 use crate::ai::bedrock_token::{BedrockToken, generate_token};
 use crate::ai::openai_common::OpenAiCompatError;
 use crate::ai::{
@@ -120,6 +121,7 @@ struct ResponsesApiError {
 pub struct MantleOptions {
     pub model: String,
     pub region: Option<String>,
+    pub profile: Option<String>,
     pub base_url: Option<String>,
     pub max_tokens: u32,
     pub effort: Option<String>,
@@ -139,6 +141,7 @@ struct Endpoint {
 pub struct MantleClient {
     model: String,
     region: Option<String>,
+    profile: Option<String>,
     base_url: Option<String>,
     max_tokens: u32,
     effort: Option<String>,
@@ -156,6 +159,7 @@ impl MantleClient {
         let MantleOptions {
             model,
             region,
+            profile,
             base_url,
             max_tokens,
             effort,
@@ -182,6 +186,7 @@ impl MantleClient {
         Ok(Self {
             model,
             region,
+            profile,
             base_url,
             max_tokens,
             effort,
@@ -206,7 +211,9 @@ impl MantleClient {
                     .and_then(region_from_base_url)
                     .or_else(|| self.region.clone());
                 if region.is_none() {
-                    let sdk_config = aws_config::from_env().load().await;
+                    let sdk_config = aws_config_loader(None, self.profile.as_deref())
+                        .load()
+                        .await;
                     region = sdk_config.region().map(|r| r.to_string());
                 }
                 let region = region.ok_or_else(|| {
@@ -231,7 +238,7 @@ impl MantleClient {
         {
             return Ok(token.token.clone());
         }
-        let token = generate_token(region).await?;
+        let token = generate_token(region, self.profile.as_deref()).await?;
         let value = token.token.clone();
         *cached = Some(token);
         Ok(value)

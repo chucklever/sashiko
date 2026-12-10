@@ -1143,6 +1143,7 @@ pub fn create_provider_from_ai(ai: &AiSettings) -> Result<Arc<dyn AiProvider>> {
             let model = ai.model.clone();
             let bedrock = ai.bedrock.as_ref();
             let region = bedrock.and_then(|b| b.region.clone());
+            let profile = bedrock.and_then(|b| b.profile.clone());
             let enable_caching = bedrock.map(|b| b.prompt_caching).unwrap_or(true);
             let max_tokens = bedrock.map(|b| b.max_tokens).unwrap_or(8192);
             let thinking = bedrock.and_then(|b| b.thinking.clone());
@@ -1172,6 +1173,7 @@ pub fn create_provider_from_ai(ai: &AiSettings) -> Result<Arc<dyn AiProvider>> {
                     bedrock_mantle::MantleOptions {
                         model,
                         region,
+                        profile,
                         base_url: bedrock.and_then(|b| b.mantle_base_url.clone()),
                         max_tokens,
                         effort,
@@ -1191,6 +1193,7 @@ pub fn create_provider_from_ai(ai: &AiSettings) -> Result<Arc<dyn AiProvider>> {
                     thinking,
                     effort,
                 )
+                .with_profile(profile)
                 .with_api_timeout(Duration::from_secs(ai.api_timeout_secs)),
             ))
         }

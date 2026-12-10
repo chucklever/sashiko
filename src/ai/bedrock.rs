@@ -83,11 +83,28 @@ fn document_to_json(doc: &Document) -> serde_json::Value {
     }
 }
 
+/// The AWS default chain, narrowed to a region and a named profile where set.
+/// Credentials in the environment still take precedence over the profile.
+pub(crate) fn aws_config_loader(
+    region: Option<&str>,
+    profile: Option<&str>,
+) -> aws_config::ConfigLoader {
+    let mut loader = aws_config::from_env();
+    if let Some(region) = region {
+        loader = loader.region(aws_config::Region::new(region.to_string()));
+    }
+    if let Some(profile) = profile {
+        loader = loader.profile_name(profile);
+    }
+    loader
+}
+
 // --- Bedrock client ---
 
 pub struct BedrockClient {
     client: tokio::sync::OnceCell<Client>,
     region: Option<String>,
+    profile: Option<String>,
     model_id: String,
     context_window_size: usize,
     enable_caching: bool,
@@ -127,6 +144,7 @@ impl BedrockClient {
         Self {
             client: tokio::sync::OnceCell::new(),
             region,
+            profile: None,
             model_id,
             context_window_size,
             enable_caching,
@@ -138,6 +156,12 @@ impl BedrockClient {
             openai_style,
             api_timeout: None,
         }
+    }
+
+    /// Selects a named AWS profile; None leaves the choice to the default chain.
+    pub fn with_profile(mut self, profile: Option<String>) -> Self {
+        self.profile = profile;
+        self
     }
 
     /// Bounds each Converse attempt, matching api_timeout_secs on the other
@@ -165,10 +189,8 @@ impl BedrockClient {
     async fn get_client(&self) -> &Client {
         self.client
             .get_or_init(|| async {
-                let mut config_loader = aws_config::from_env();
-                if let Some(r) = &self.region {
-                    config_loader = config_loader.region(aws_config::Region::new(r.clone()));
-                }
+                let mut config_loader =
+                    aws_config_loader(self.region.as_deref(), self.profile.as_deref());
                 if let Some(timeouts) = self.timeout_config() {
                     config_loader = config_loader.timeout_config(timeouts);
                 }
@@ -1168,6 +1190,42 @@ mod tests {
         assert_eq!(tools.len(), 1);
         assert!(matches!(&tools[0], Tool::ToolSpec(_)));
         Ok(())
+    }
+
+    // The replacements for the deprecated ProfileFile aliases live in
+    // aws-runtime, which is not a direct dependency.
+    #[allow(deprecated)]
+    #[tokio::test]
+    async fn config_loader_selects_named_profile() {
+        use aws_credential_types::provider::ProvideCredentials;
+
+        for (profile, key, region) in [
+            (None, "AKIDDEFAULT", "us-east-1"),
+            (Some("bedrock"), "AKIDBEDROCK", "us-west-2"),
+        ] {
+            let files = aws_config::profile::profile_file::ProfileFiles::builder()
+                .with_contents(
+                    aws_config::profile::profile_file::ProfileFileKind::Config,
+                    "[default]\nregion = us-east-1\n\
+                     aws_access_key_id = AKIDDEFAULT\naws_secret_access_key = a\n\
+                     [profile bedrock]\nregion = us-west-2\n\
+                     aws_access_key_id = AKIDBEDROCK\naws_secret_access_key = b\n",
+                )
+                .build();
+            let config = aws_config_loader(None, profile)
+                .empty_test_environment()
+                .profile_files(files)
+                .load()
+                .await;
+            let creds = config
+                .credentials_provider()
+                .expect("credentials provider")
+                .provide_credentials()
+                .await
+                .expect("profile credentials");
+            assert_eq!(creds.access_key_id(), key);
+            assert_eq!(config.region().map(|r| r.as_ref()), Some(region));
+        }
     }
 
     #[test]

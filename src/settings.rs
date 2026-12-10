@@ -455,6 +455,10 @@ pub struct BedrockSettings {
     /// AWS region for Bedrock API calls (e.g. "us-east-1").
     /// If omitted, uses the standard AWS SDK default chain.
     pub region: Option<String>,
+    /// Named profile in ~/.aws/config or ~/.aws/credentials. Overrides
+    /// AWS_PROFILE, but credentials set in the environment
+    /// (AWS_ACCESS_KEY_ID) take precedence over any profile.
+    pub profile: Option<String>,
     #[serde(default = "default_prompt_caching")]
     pub prompt_caching: bool,
     /// Max output tokens per Converse call.
