@@ -981,6 +981,7 @@ where
                         reasoning_effort,
                         ..Default::default()
                     })
+                    .declare_board_tools_if(LinuxPatchReviewState::coordinator_declared_board_tools)
                     .required()
                     .reduce(
                         move |st: &mut LinuxPatchReviewState, out: PriorFeedbackOutput| {

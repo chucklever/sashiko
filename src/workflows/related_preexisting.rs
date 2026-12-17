@@ -546,6 +546,7 @@ fn disclosure_check_stage(
                 reasoning_effort,
                 ..Default::default()
             })
+            .declare_board_tools_if(LinuxPatchReviewState::coordinator_declared_board_tools)
             .reduce(
                 move |state: &mut LinuxPatchReviewState, out: DisclosureCheckOutput| {
                     apply_disclosure_check(state, stage_name, &candidate, out);

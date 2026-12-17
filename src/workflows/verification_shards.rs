@@ -205,6 +205,7 @@ pub fn verification_shard_stage(
             reasoning_effort: effort.map(crate::ai::EffortMode::verification_stage_effort),
             ..Default::default()
         })
+        .declare_board_tools_if(LinuxPatchReviewState::coordinator_declared_board_tools)
         .skip_if(|s| s.all_concerns.is_empty() && s.all_dismissed_concerns.is_empty())
         .reduce(move |state, out: VerificationOutput| {
             apply_verification_shard_output(

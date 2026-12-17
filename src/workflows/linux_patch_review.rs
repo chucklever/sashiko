@@ -216,6 +216,13 @@ impl LinuxPatchReviewState {
             .unwrap_or_else(|| (String::new(), 0))
     }
 
+    /// True when the coordinator stage ran with the board tools declared, so
+    /// later stages that share its system prompt declare them as well to
+    /// reuse its cached prefix.
+    pub fn coordinator_declared_board_tools(&self) -> bool {
+        self.swarm_board.is_some() && !self.cheap_mode && self.manual_stages.is_none()
+    }
+
     pub(super) fn prefetched_block(&self) -> String {
         if self.prefetch_failed {
             format!(
@@ -4531,6 +4538,7 @@ Example Output:
             reasoning_effort: effort.map(crate::ai::EffortMode::verification_stage_effort),
             ..Default::default()
         })
+        .declare_board_tools_if(LinuxPatchReviewState::coordinator_declared_board_tools)
         .reduce(|state, out: VerificationOutput| {
             apply_verification_stage_output(state, out, analysis_stage_by_name);
         })
@@ -4662,6 +4670,7 @@ Example Output:
             reasoning_effort: effort.map(crate::ai::EffortMode::verification_stage_effort),
             ..Default::default()
         })
+        .declare_board_tools_if(LinuxPatchReviewState::coordinator_declared_board_tools)
         .reduce(move |state, out: PostVerificationOutput| {
             apply_post_verification_stage_output(
                 state,
@@ -4758,6 +4767,7 @@ Return raw text output, not JSON."#
             },
             ..Default::default()
         })
+        .declare_board_tools_if(LinuxPatchReviewState::coordinator_declared_board_tools)
         .skip_if(|s| s.skip_report)
         .reduce(|state, mut out: String| {
             align_related_preexisting_to_report_order(
@@ -5025,6 +5035,32 @@ mod tests {
             .map(|d| d.name)
             .collect();
         assert_eq!(required, ["goal", "implementation", "execution-flow"]);
+    }
+
+    #[test]
+    fn test_later_stages_declare_board_tools_only_after_the_coordinator() {
+        let mut state = LinuxPatchReviewState {
+            swarm_board: Some(Arc::new(crate::toolbox::swarm_board::SwarmBoard::new())),
+            ..Default::default()
+        };
+        let declares = |state: &LinuxPatchReviewState| {
+            [
+                verification_shard_stage_with_effort("verification", vec![], 1, 0.0, None)
+                    .declare_board_tools_if,
+                post_verification_stage("post-verification-1", vec![], 1, 0.0)
+                    .declare_board_tools_if,
+                report_stage(1, 0.0).declare_board_tools_if,
+            ]
+            .map(|condition| condition.is_some_and(|c| c(state)))
+        };
+        assert_eq!(declares(&state), [true; 3]);
+
+        state.manual_stages = Some(vec!["locking".to_string()]);
+        assert_eq!(declares(&state), [false; 3]);
+
+        state.manual_stages = None;
+        state.swarm_board = None;
+        assert_eq!(declares(&state), [false; 3]);
     }
 
     #[test]
