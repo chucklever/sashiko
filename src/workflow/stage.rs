@@ -130,6 +130,9 @@ pub struct Stage<S, T> {
     /// Optional state-based resolver for attaching a per-review swarm board
     /// when a stage is constructed before the review state exists.
     pub swarm_board_fn: Option<SwarmBoardResolver<S>>,
+    /// Declares the swarm board tools without attaching a board.
+    /// See [`StageBuilder::declare_board_tools_if`].
+    pub declare_board_tools_if: Option<StageCondition<S>>,
 }
 
 impl<S: 'static, T: 'static> Stage<S, T> {
@@ -151,6 +154,7 @@ pub struct StageBuilder<S, T> {
     required: bool,
     swarm_board: Option<Arc<SwarmBoard>>,
     swarm_board_fn: Option<SwarmBoardResolver<S>>,
+    declare_board_tools_if: Option<StageCondition<S>>,
 }
 
 impl<S: 'static, T: 'static> StageBuilder<S, T> {
@@ -166,6 +170,7 @@ impl<S: 'static, T: 'static> StageBuilder<S, T> {
             required: false,
             swarm_board: None,
             swarm_board_fn: None,
+            declare_board_tools_if: None,
         }
     }
 
@@ -263,6 +268,21 @@ impl<S: 'static, T: 'static> StageBuilder<S, T> {
         self
     }
 
+    /// Declares the swarm board tools when `condition` holds, without
+    /// attaching a board. Calls to the declared tools return an error to the
+    /// model.
+    ///
+    /// Tool declarations are part of a provider's cached prompt prefix. A
+    /// stage that shares a system prompt with board-attached stages reads
+    /// their cache entry only when its tool list is the same as theirs.
+    pub fn declare_board_tools_if<F>(mut self, condition: F) -> Self
+    where
+        F: Fn(&S) -> bool + Send + Sync + 'static,
+    {
+        self.declare_board_tools_if = Some(Arc::new(condition));
+        self
+    }
+
     /// Builds the stage.
     pub fn build(self) -> Stage<S, T> {
         let user_prompt = self
@@ -284,6 +304,7 @@ impl<S: 'static, T: 'static> StageBuilder<S, T> {
             required: self.required,
             swarm_board: self.swarm_board,
             swarm_board_fn: self.swarm_board_fn,
+            declare_board_tools_if: self.declare_board_tools_if,
         }
     }
 }
@@ -307,10 +328,14 @@ async fn dispatch_tool_call(
         ToolScope::All => true,
         ToolScope::Selected(names) => names.iter().any(|n| n == &name_normalized),
     };
-    if board_allowed
-        && let Some(board) = board
-        && SwarmBoard::is_board_tool(&name_normalized)
-    {
+    if board_allowed && SwarmBoard::is_board_tool(&name_normalized) {
+        let Some(board) = board else {
+            return json!({
+                "error": format!(
+                    "{name_normalized} is not available in this stage. Do not call it again."
+                )
+            });
+        };
         return match board.call_tool(stage_name, &name_normalized, args) {
             Ok(v) => v,
             Err(e) => json!({ "error": e.to_string() }),
@@ -370,7 +395,13 @@ impl<'a, S: Send + Sync + 'static, T: DeserializeOwned + Send + 'static> LlmSess
                 .filter(|t| names.contains(&t.name))
                 .collect(),
         };
-        if self.swarm_board.is_some() {
+        let declare_board_tools = self.swarm_board.is_some()
+            || self
+                .stage
+                .declare_board_tools_if
+                .as_ref()
+                .is_some_and(|condition| condition(self.state));
+        if declare_board_tools {
             let board_decls = SwarmBoard::tool_declarations();
             match &self.stage.policy.tools {
                 ToolScope::All => decls.extend(board_decls),
@@ -1527,10 +1558,101 @@ mod tests {
                 .and_then(|m| m.content.as_deref())
                 .unwrap_or("");
             assert!(
-                reply.contains("Tool not found in registry"),
+                reply.contains("post_message is not available in this stage"),
                 "unattached stage must not invoke post_message, got: {reply}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_declared_board_tools_match_attached_stage_but_reject_calls() {
+        let tmp = tempfile::tempdir().unwrap();
+        let board = Arc::new(SwarmBoard::new());
+        let state = Some(Arc::clone(&board));
+        let tools = Arc::new(ToolBox::new(tmp.path().to_path_buf()));
+        let run = |stage: Stage<Option<Arc<SwarmBoard>>, String>,
+                   turns_calls: Vec<Vec<ToolCall>>| {
+            let provider = Arc::new(ScriptedBoardProvider {
+                turn: Mutex::new(0),
+                seen: Mutex::new(Vec::new()),
+                turns_calls,
+                fail_after_tools: false,
+            });
+            let env = WorkflowEnv {
+                provider: provider.clone(),
+                tools: Arc::clone(&tools),
+                base_dir: tmp.path(),
+                context_tag: None,
+            };
+            let state = &state;
+            async move {
+                let _ = stage.execute_isolated(&env, state, None).await.unwrap();
+                provider
+            }
+        };
+        let builder = |name| {
+            Stage::<Option<Arc<SwarmBoard>>, String>::builder(name)
+                .user_prompt(PromptTemplate::new("go"))
+                .output_format(OutputFormat::text())
+        };
+        let board_calls = vec![vec![
+            ToolCall {
+                id: "c1".to_string(),
+                function_name: "post_message".to_string(),
+                arguments: json!({ "text": "mm/slub.c:10 leaks on error" }),
+                thought_signature: None,
+            },
+            ToolCall {
+                id: "c2".to_string(),
+                function_name: "read_board".to_string(),
+                arguments: json!({}),
+                thought_signature: None,
+            },
+        ]];
+
+        let attached = run(
+            builder("coordinator")
+                .swarm_board_from_state(|s: &Option<Arc<SwarmBoard>>| s.clone())
+                .build(),
+            vec![],
+        )
+        .await;
+        let declared = run(
+            builder("verification")
+                .declare_board_tools_if(|s: &Option<Arc<SwarmBoard>>| s.is_some())
+                .build(),
+            board_calls,
+        )
+        .await;
+        let undeclared = run(
+            builder("verification")
+                .declare_board_tools_if(|_| false)
+                .build(),
+            vec![],
+        )
+        .await;
+
+        let tools_sent = |provider: &ScriptedBoardProvider| {
+            serde_json::to_value(&provider.seen.lock().unwrap()[0].tools).unwrap()
+        };
+        assert_eq!(tools_sent(&declared), tools_sent(&attached));
+        assert_ne!(tools_sent(&undeclared), tools_sent(&attached));
+
+        let seen = declared.seen.lock().unwrap();
+        let replies: Vec<&str> = seen[1]
+            .messages
+            .iter()
+            .filter(|m| m.role == AiRole::Tool)
+            .filter_map(|m| m.content.as_deref())
+            .collect();
+        assert_eq!(replies.len(), 2);
+        for reply in replies {
+            assert!(
+                reply.contains("is not available in this stage"),
+                "got: {reply}"
+            );
+        }
+        assert_eq!(board.stats().total_posts, 0);
     }
 
     #[tokio::test]
